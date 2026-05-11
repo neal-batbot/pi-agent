@@ -1,9 +1,8 @@
 import "@mariozechner/mini-lit/dist/ThemeToggle.js";
-import { Agent, type AgentMessage } from "@earendil-works/pi-agent-core";
-import { getModel, type TextContent } from "@earendil-works/pi-ai";
+import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
+import type { TextContent } from "@earendil-works/pi-ai";
 import {
 	type AgentState,
-	ApiKeyPromptDialog,
 	AppStorage,
 	ChatPanel,
 	CustomProvidersStore,
@@ -21,11 +20,21 @@ import {
 } from "@earendil-works/pi-web-ui";
 import { html, render } from "lit";
 import { Bell, History, Plus, Settings } from "lucide";
+import { Agent } from "../../../agent/dist/agent.js";
+import type { AgentMessage } from "../../../agent/dist/types.js";
 import "./app.css";
 import { icon } from "@mariozechner/mini-lit";
 import { Button } from "@mariozechner/mini-lit/dist/Button.js";
 import { Input } from "@mariozechner/mini-lit/dist/Input.js";
 import { createSystemNotification, customConvertToLlm, registerCustomMessageRenderers } from "./custom-messages.js";
+import {
+	createDifyStreamFn,
+	DIFY_MODEL,
+	DIFY_PROVIDER,
+	getDifyUserId,
+	getStoredDifyConversationId,
+	setStoredDifyConversationId,
+} from "./dify.js";
 
 // Register custom message renderers
 registerCustomMessageRenderers();
@@ -68,6 +77,8 @@ let isEditingTitle = false;
 let agent: Agent;
 let chatPanel: ChatPanel;
 let agentUnsubscribe: (() => void) | undefined;
+let currentDifyConversationId: string | undefined;
+const difyUserId = getDifyUserId();
 
 const generateTitle = (messages: AgentMessage[]): string => {
 	const firstUserMsg = messages.find((m) => m.role === "user");
@@ -144,6 +155,9 @@ const saveSession = async () => {
 		};
 
 		await storage.sessions.save(sessionData, metadata);
+		if (currentDifyConversationId) {
+			setStoredDifyConversationId(currentSessionId, currentDifyConversationId);
+		}
 	} catch (err) {
 		console.error("Failed to save session:", err);
 	}
@@ -160,52 +174,62 @@ const createAgent = async (initialState?: Partial<AgentState>) => {
 		agentUnsubscribe();
 	}
 
+	if (!currentSessionId) {
+		currentSessionId = crypto.randomUUID();
+		updateUrl(currentSessionId);
+	}
+	if (!currentTitle) {
+		currentTitle = "New chat";
+	}
+
 	agent = new Agent({
 		initialState: initialState || {
-			systemPrompt: `You are a helpful AI assistant with access to various tools.
-
-Available tools:
-- JavaScript REPL: Execute JavaScript code in a sandboxed browser environment (can do calculations, get time, process data, create visualizations, etc.)
-- Artifacts: Create interactive HTML, SVG, Markdown, and text artifacts
-
-Feel free to use these tools when needed to provide accurate and helpful responses.`,
-			model: getModel("anthropic", "claude-sonnet-4-5-20250929"),
+			systemPrompt: "",
+			model: DIFY_MODEL,
 			thinkingLevel: "off",
 			messages: [],
 			tools: [],
 		},
 		// Custom transformer: convert custom messages to LLM-compatible format
 		convertToLlm: customConvertToLlm,
+		streamFn: createDifyStreamFn({
+			getConversationId: () => currentDifyConversationId,
+			setConversationId: (conversationId) => {
+				currentDifyConversationId = conversationId;
+				if (currentSessionId) {
+					setStoredDifyConversationId(currentSessionId, conversationId);
+				}
+			},
+			getUserId: () => difyUserId,
+		}),
 	});
 
-	agentUnsubscribe = agent.subscribe((event: any) => {
-		if (event.type === "state-update") {
-			const messages = event.state.messages;
-
-			// Generate title after first successful response
-			if (!currentTitle && shouldSaveSession(messages)) {
-				currentTitle = generateTitle(messages);
-			}
-
-			// Create session ID on first successful save
-			if (!currentSessionId && shouldSaveSession(messages)) {
-				currentSessionId = crypto.randomUUID();
-				updateUrl(currentSessionId);
-			}
-
-			// Auto-save
-			if (currentSessionId) {
-				saveSession();
-			}
-
-			renderApp();
+	agentUnsubscribe = agent.subscribe(async (event: any) => {
+		if (event.type !== "message_end" && event.type !== "agent_end") {
+			return;
 		}
+
+		const messages = agent.state.messages;
+
+		// Generate title after first successful response
+		if (shouldSaveSession(messages)) {
+			const generatedTitle = generateTitle(messages);
+			if (generatedTitle && (!currentTitle || currentTitle === "New chat")) {
+				currentTitle = generatedTitle;
+			}
+		}
+
+		// Auto-save
+		if (currentSessionId) {
+			await saveSession();
+		}
+
+		renderApp();
 	});
 
 	await chatPanel.setAgent(agent, {
-		onApiKeyRequired: async (provider: string) => {
-			return await ApiKeyPromptDialog.prompt(provider);
-		},
+		// Dify key lives in the local BFF (.env); skip browser ProviderKeys gate.
+		onApiKeyRequired: async (provider) => provider === DIFY_PROVIDER,
 		toolsFactory: (_agent, _agentInterface, _artifactsPanel, runtimeProvidersFactory) => {
 			// Create javascript_repl tool with access to attachments + artifacts
 			const replTool = createJavaScriptReplTool();
@@ -213,6 +237,12 @@ Feel free to use these tools when needed to provide accurate and helpful respons
 			return [replTool];
 		},
 	});
+
+	if (chatPanel.agentInterface) {
+		chatPanel.agentInterface.enableAttachments = false;
+		chatPanel.agentInterface.enableModelSelector = false;
+		chatPanel.agentInterface.enableThinkingSelector = false;
+	}
 };
 
 const loadSession = async (sessionId: string): Promise<boolean> => {
@@ -225,11 +255,12 @@ const loadSession = async (sessionId: string): Promise<boolean> => {
 	}
 
 	currentSessionId = sessionId;
+	currentDifyConversationId = getStoredDifyConversationId(sessionId);
 	const metadata = await storage.sessions.getMetadata(sessionId);
 	currentTitle = metadata?.title || "";
 
 	await createAgent({
-		model: sessionData.model,
+		model: DIFY_MODEL,
 		thinkingLevel: sessionData.thinkingLevel,
 		messages: sessionData.messages,
 		tools: [],
@@ -241,6 +272,7 @@ const loadSession = async (sessionId: string): Promise<boolean> => {
 };
 
 const newSession = () => {
+	currentDifyConversationId = undefined;
 	const url = new URL(window.location.href);
 	url.search = "";
 	window.location.href = url.toString();
@@ -335,7 +367,7 @@ const renderApp = () => {
 								>
 									${currentTitle}
 								</button>`
-							: html`<span class="text-base font-semibold text-foreground">Pi Web UI Example</span>`
+							: html`<span class="text-base font-semibold text-foreground">mcuAgent_v2 - Dify</span>`
 					}
 				</div>
 				<div class="flex items-center gap-1 px-2">
