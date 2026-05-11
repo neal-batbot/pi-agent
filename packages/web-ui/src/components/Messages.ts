@@ -89,6 +89,7 @@ export class AssistantMessage extends LitElement {
 	@property({ type: Boolean }) hideToolCalls = false;
 	@property({ type: Object }) toolResultsById?: Map<string, ToolResultMessageType>;
 	@property({ type: Boolean }) isStreaming: boolean = false;
+	@property({ type: Boolean }) thinkingPhaseStreaming?: boolean;
 	@property({ type: Boolean }) hidePendingToolCalls = false;
 	@property({ attribute: false }) onCostClick?: () => void;
 
@@ -109,8 +110,9 @@ export class AssistantMessage extends LitElement {
 			if (chunk.type === "text" && chunk.text.trim() !== "") {
 				orderedParts.push(html`<markdown-block .content=${chunk.text}></markdown-block>`);
 			} else if (chunk.type === "thinking" && chunk.thinking.trim() !== "") {
+				const thinkingStreaming = this.thinkingPhaseStreaming ?? this.isStreaming;
 				orderedParts.push(
-					html`<thinking-block .content=${chunk.thinking} .isStreaming=${this.isStreaming}></thinking-block>`,
+					html`<thinking-block .content=${chunk.thinking} .isStreaming=${thinkingStreaming}></thinking-block>`,
 				);
 			} else if (chunk.type === "toolCall") {
 				if (!this.hideToolCalls) {

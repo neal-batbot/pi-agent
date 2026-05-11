@@ -14,6 +14,7 @@ declare module "@mariozechner/mini-lit" {
 		You: string;
 		Assistant: string;
 		"Thinking...": string;
+		"Thinking collapsed title": string;
 		"Type your message...": string;
 		"API Keys Configuration": string;
 		"Configure API keys for LLM providers. Keys are stored locally in your browser.": string;
@@ -222,6 +223,7 @@ export const translations = {
 		You: "You",
 		Assistant: "Assistant",
 		"Thinking...": "Thinking...",
+		"Thinking collapsed title": "Progress",
 		"Type your message...": "Type your message...",
 		"API Keys Configuration": "API Keys Configuration",
 		"Configure API keys for LLM providers. Keys are stored locally in your browser.":
@@ -441,6 +443,7 @@ export const translations = {
 		You: "Sie",
 		Assistant: "Assistent",
 		"Thinking...": "Denkt nach...",
+		"Thinking collapsed title": "Fortschritt",
 		"Type your message...": "Geben Sie Ihre Nachricht ein...",
 		"API Keys Configuration": "API-Schlüssel-Konfiguration",
 		"Configure API keys for LLM providers. Keys are stored locally in your browser.":

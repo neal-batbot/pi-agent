@@ -6,6 +6,7 @@ import { property, state } from "lit/decorators.js";
 export class StreamingMessageContainer extends LitElement {
 	@property({ type: Array }) tools: AgentTool[] = [];
 	@property({ type: Boolean }) isStreaming = false;
+	@property({ type: Boolean }) thinkingPhaseStreaming = false;
 	@property({ type: Object }) pendingToolCalls?: ReadonlySet<string>;
 	@property({ type: Object }) toolResultsById?: Map<string, ToolResultMessage>;
 	@property({ attribute: false }) onCostClick?: () => void;
@@ -85,6 +86,7 @@ export class StreamingMessageContainer extends LitElement {
 						.message=${msg}
 						.tools=${this.tools}
 						.isStreaming=${this.isStreaming}
+						.thinkingPhaseStreaming=${this.thinkingPhaseStreaming}
 						.pendingToolCalls=${this.pendingToolCalls}
 						.toolResultsById=${this.toolResultsById}
 						.hideToolCalls=${false}

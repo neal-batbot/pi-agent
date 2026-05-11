@@ -45,6 +45,8 @@ export class AgentInterface extends LitElement {
 	private _scrollContainer?: HTMLElement;
 	private _resizeObserver?: ResizeObserver;
 	private _unsubscribeSession?: () => void;
+	/** True while thinking deltas are streaming; stops shimmer after thinking_end even if text still streams. */
+	private _thinkingPhaseStreaming = false;
 
 	public setInput(text: string, attachments?: Attachment[]) {
 		const update = () => {
@@ -153,12 +155,16 @@ export class AgentInterface extends LitElement {
 		this._unsubscribeSession = this.session.subscribe(async (ev: AgentEvent) => {
 			switch (ev.type) {
 				case "message_start":
+					this._thinkingPhaseStreaming = false;
+					this.requestUpdate();
+					break;
 				case "turn_start":
 				case "turn_end":
 				case "agent_start":
 					this.requestUpdate();
 					break;
 				case "message_end":
+					this._thinkingPhaseStreaming = false;
 					// Clear streaming container when a message completes
 					// to prevent duplicate rendering (stable list now has this message)
 					if (this._streamingContainer) {
@@ -167,6 +173,7 @@ export class AgentInterface extends LitElement {
 					this.requestUpdate();
 					break;
 				case "agent_end":
+					this._thinkingPhaseStreaming = false;
 					// Clear streaming container when agent finishes
 					if (this._streamingContainer) {
 						this._streamingContainer.isStreaming = false;
@@ -174,14 +181,22 @@ export class AgentInterface extends LitElement {
 					}
 					this.requestUpdate();
 					break;
-				case "message_update":
+				case "message_update": {
+					const deltaType = ev.assistantMessageEvent.type;
+					if (deltaType === "thinking_start" || deltaType === "thinking_delta") {
+						this._thinkingPhaseStreaming = true;
+					} else if (deltaType === "thinking_end") {
+						this._thinkingPhaseStreaming = false;
+					}
 					if (this._streamingContainer) {
 						const isStreaming = this.session?.state.isStreaming || false;
 						this._streamingContainer.isStreaming = isStreaming;
+						this._streamingContainer.thinkingPhaseStreaming = this._thinkingPhaseStreaming;
 						this._streamingContainer.setMessage(ev.message, !isStreaming);
 					}
 					this.requestUpdate();
 					break;
+				}
 			}
 		});
 	}
@@ -276,7 +291,7 @@ export class AgentInterface extends LitElement {
 			<div class="flex flex-col gap-3">
 				<!-- Stable messages list - won't re-render during streaming -->
 				<message-list
-					.messages=${this.session.state.messages}
+					.messages=${this.session.state.messages.slice()}
 					.tools=${state.tools}
 					.pendingToolCalls=${this.session ? this.session.state.pendingToolCalls : new Set<string>()}
 					.isStreaming=${state.isStreaming}
@@ -288,6 +303,7 @@ export class AgentInterface extends LitElement {
 					class="${state.isStreaming ? "" : "hidden"}"
 					.tools=${state.tools}
 					.isStreaming=${state.isStreaming}
+					.thinkingPhaseStreaming=${this._thinkingPhaseStreaming}
 					.pendingToolCalls=${state.pendingToolCalls}
 					.toolResultsById=${toolResultsById}
 					.onCostClick=${this.onCostClick}

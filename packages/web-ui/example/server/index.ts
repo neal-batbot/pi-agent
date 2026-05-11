@@ -11,17 +11,7 @@ const PORT = Number(process.env.PORT || 3001);
 const DIFY_BASE_URL = (process.env.DIFY_BASE_URL || "http://156.224.28.114/v1").replace(/\/+$/, "");
 const DIFY_API_KEY = process.env.DIFY_API_KEY || "";
 
-const DROP_EVENTS = new Set([
-	"ping",
-	"workflow_started",
-	"workflow_finished",
-	"node_started",
-	"node_finished",
-	"agent_log",
-	"agent_thought",
-	"tts_message",
-	"tts_message_end",
-]);
+const DROP_EVENTS = new Set(["ping", "agent_log", "agent_thought", "tts_message", "tts_message_end"]);
 
 const FIRST_MESSAGE_HINT_MS = 60_000;
 const STREAM_HARD_LIMIT_MS = 600_000;
@@ -257,6 +247,97 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 			(typeof payload.message_id === "string" && payload.message_id) ||
 			(typeof payload.id === "string" && payload.id) ||
 			responseId;
+
+		if (ev === "workflow_started") {
+			res.write(
+				`data: ${JSON.stringify({
+					event: "node_progress",
+					title: "Workflow",
+					status: "started",
+				})}\n\n`,
+			);
+			return;
+		}
+
+		if (ev === "node_started") {
+			const data = payload.data as Record<string, unknown> | undefined;
+			const title = typeof data?.title === "string" ? data.title : "Node";
+			const nodeId = typeof data?.node_id === "string" ? data.node_id : undefined;
+			const nodeType = typeof data?.node_type === "string" ? data.node_type : undefined;
+			const index = typeof data?.index === "number" ? data.index : undefined;
+			res.write(
+				`data: ${JSON.stringify({
+					event: "node_progress",
+					title,
+					node_id: nodeId,
+					node_type: nodeType,
+					status: "running",
+					index,
+				})}\n\n`,
+			);
+			return;
+		}
+
+		if (ev === "node_finished") {
+			const data = payload.data as Record<string, unknown> | undefined;
+			const title = typeof data?.title === "string" ? data.title : "Node";
+			const nodeId = typeof data?.node_id === "string" ? data.node_id : undefined;
+			const rawStatus = typeof data?.status === "string" ? data.status : "succeeded";
+			const status =
+				rawStatus === "failed"
+					? "failed"
+					: rawStatus === "succeeded"
+						? "succeeded"
+						: rawStatus === "stopped"
+							? "failed"
+							: rawStatus;
+			const elapsedRaw = data?.elapsed_time;
+			const elapsed =
+				typeof elapsedRaw === "number"
+					? elapsedRaw
+					: typeof elapsedRaw === "string"
+						? Number(elapsedRaw)
+						: undefined;
+			res.write(
+				`data: ${JSON.stringify({
+					event: "node_progress",
+					title,
+					node_id: nodeId,
+					status,
+					elapsed: typeof elapsed === "number" && Number.isFinite(elapsed) ? elapsed : undefined,
+				})}\n\n`,
+			);
+			return;
+		}
+
+		if (ev === "workflow_finished") {
+			const data = payload.data as Record<string, unknown> | undefined;
+			const rawStatus = typeof data?.status === "string" ? data.status : "succeeded";
+			const status =
+				rawStatus === "failed"
+					? "failed"
+					: rawStatus === "stopped"
+						? "failed"
+						: rawStatus === "succeeded"
+							? "succeeded"
+							: rawStatus;
+			const elapsedRaw = data?.elapsed_time;
+			const elapsed =
+				typeof elapsedRaw === "number"
+					? elapsedRaw
+					: typeof elapsedRaw === "string"
+						? Number(elapsedRaw)
+						: undefined;
+			res.write(
+				`data: ${JSON.stringify({
+					event: "node_progress",
+					title: "Workflow",
+					status,
+					elapsed: typeof elapsed === "number" && Number.isFinite(elapsed) ? elapsed : undefined,
+				})}\n\n`,
+			);
+			return;
+		}
 
 		if (ev === "message_replace") {
 			thinkScratch = "";

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 
-import type { Context, Model, SimpleStreamOptions, Usage } from "../../../ai/dist/types.js";
+import type { AssistantMessage, Context, Model, SimpleStreamOptions, Usage } from "../../../ai/dist/types.js";
 import { createAssistantMessageEventStream } from "../../../ai/dist/utils/event-stream.js";
 
 /** Upstream Dify app URL (metadata only; chat traffic goes through the local BFF). */
@@ -39,7 +39,12 @@ type DifyEventPayload = {
 	answer?: string;
 	message?: string;
 	code?: string;
-	status?: number;
+	status?: number | string;
+	title?: string;
+	node_id?: string;
+	node_type?: string;
+	index?: number;
+	elapsed?: number;
 	id?: string;
 	message_id?: string;
 	conversation_id?: string;
@@ -151,17 +156,43 @@ function toUsage(usage?: DifyUsage): Usage {
 	};
 }
 
-function createPartialMessage(model: Model<any>) {
+function createPartialMessage(model: Model<any>): AssistantMessage {
 	return {
-		role: "assistant" as const,
-		content: [] as Array<{ type: "text"; text: string }>,
+		role: "assistant",
+		content: [],
 		api: model.api,
 		provider: model.provider,
 		model: model.id,
 		usage: { ...EMPTY_USAGE, cost: { ...EMPTY_USAGE.cost } },
-		stopReason: "stop" as const,
+		stopReason: "stop",
 		timestamp: Date.now(),
 	};
+}
+
+function formatNodeProgressLine(payload: DifyEventPayload): string {
+	const title = typeof payload.title === "string" ? payload.title : "Step";
+	const rawStatus = payload.status;
+	const status = typeof rawStatus === "string" ? rawStatus : typeof rawStatus === "number" ? String(rawStatus) : "";
+
+	if (status === "started") {
+		return `[Workflow started]\n`;
+	}
+
+	if (status === "running") {
+		const kind = typeof payload.node_type === "string" ? payload.node_type : "";
+		const suffix = kind ? ` (${kind})` : "";
+		return `[Running] ${title}${suffix}\n`;
+	}
+
+	if (status === "succeeded" || status === "failed") {
+		const elapsedSec =
+			typeof payload.elapsed === "number" && Number.isFinite(payload.elapsed) ? payload.elapsed : undefined;
+		const timePart = elapsedSec !== undefined ? ` ${elapsedSec.toFixed(2)}s` : "";
+		const tag = status === "failed" ? "Failed" : "Done";
+		return `[${tag}${timePart}] ${title}\n`;
+	}
+
+	return `[${status}] ${title}\n`;
 }
 
 function createErrorMessage(model: Model<any>, message: string, reason: "error" | "aborted") {
@@ -307,6 +338,39 @@ export function createDifyStreamFn(config?: {
 
 				stream.push({ type: "start", partial });
 
+				let thinkingOpen = false;
+				let thinkingContentIndex = -1;
+				let textContentIdx = -1;
+
+				function ensureThinkingStarted() {
+					if (thinkingOpen) return;
+					thinkingContentIndex = partial.content.length;
+					partial.content.push({ type: "thinking", thinking: "" });
+					stream.push({ type: "thinking_start", contentIndex: thinkingContentIndex, partial });
+					thinkingOpen = true;
+				}
+
+				function endThinkingIfOpen() {
+					if (!thinkingOpen || thinkingContentIndex < 0) return;
+					const block = partial.content[thinkingContentIndex];
+					if (block?.type !== "thinking") return;
+					stream.push({
+						type: "thinking_end",
+						contentIndex: thinkingContentIndex,
+						content: block.thinking,
+						partial,
+					});
+					thinkingOpen = false;
+				}
+
+				function ensureTextStarted() {
+					if (textStarted) return;
+					textContentIdx = partial.content.length;
+					partial.content.push({ type: "text", text: "" });
+					stream.push({ type: "text_start", contentIndex: textContentIdx, partial });
+					textStarted = true;
+				}
+
 				const reader = response.body.getReader();
 				const decoder = new TextDecoder();
 				let buffer = "";
@@ -335,23 +399,44 @@ export function createDifyStreamFn(config?: {
 							config?.setConversationId?.(payload.conversation_id);
 						}
 
+						if (payload.event === "node_progress") {
+							ensureThinkingStarted();
+							const line = formatNodeProgressLine(payload);
+							const block = partial.content[thinkingContentIndex];
+							if (block?.type === "thinking") {
+								block.thinking += line;
+							}
+							stream.push({
+								type: "thinking_delta",
+								contentIndex: thinkingContentIndex,
+								delta: line,
+								partial,
+							});
+							const workflowDone =
+								payload.title === "Workflow" && (payload.status === "succeeded" || payload.status === "failed");
+							if (workflowDone) {
+								endThinkingIfOpen();
+							}
+							continue;
+						}
+
 						if (payload.event === "message" || payload.event === "message_replace") {
 							const answer = payload.answer || "";
-							if (!textStarted) {
-								partial.content.push({ type: "text", text: "" });
-								stream.push({ type: "text_start", contentIndex: 0, partial });
-								textStarted = true;
+							ensureTextStarted();
+							const textBlock = partial.content[textContentIdx];
+							if (textBlock?.type !== "text") {
+								continue;
 							}
 
 							if (payload.event === "message_replace") {
-								partial.content[0]!.text = answer;
+								textBlock.text = answer;
 							} else {
-								partial.content[0]!.text += answer;
+								textBlock.text += answer;
 							}
 
 							stream.push({
 								type: "text_delta",
-								contentIndex: 0,
+								contentIndex: textContentIdx,
 								delta: answer,
 								partial,
 							});
@@ -368,17 +453,20 @@ export function createDifyStreamFn(config?: {
 									responseId,
 								);
 								if (fallbackAnswer) {
-									partial.content.push({ type: "text", text: fallbackAnswer });
-									stream.push({ type: "text_start", contentIndex: 0, partial });
+									ensureTextStarted();
+									const fallbackBlock = partial.content[textContentIdx];
+									if (fallbackBlock?.type === "text") {
+										fallbackBlock.text = fallbackAnswer;
+									}
 									stream.push({
 										type: "text_delta",
-										contentIndex: 0,
+										contentIndex: textContentIdx,
 										delta: fallbackAnswer,
 										partial,
 									});
-									textStarted = true;
 								}
 							}
+							endThinkingIfOpen();
 							messageEnded = true;
 							break;
 						}
@@ -389,7 +477,11 @@ export function createDifyStreamFn(config?: {
 								reason: "error",
 								error: createErrorMessage(
 									model,
-									payload.message || payload.code || "Dify stream returned an error.",
+									typeof payload.message === "string"
+										? payload.message
+										: typeof payload.code === "string"
+											? payload.code
+											: "Dify stream returned an error.",
 									"error",
 								),
 							});
@@ -403,11 +495,14 @@ export function createDifyStreamFn(config?: {
 					}
 				}
 
-				if (textStarted) {
+				endThinkingIfOpen();
+
+				if (textStarted && textContentIdx >= 0) {
+					const textBlock = partial.content[textContentIdx];
 					stream.push({
 						type: "text_end",
-						contentIndex: 0,
-						content: partial.content[0]?.text || "",
+						contentIndex: textContentIdx,
+						content: textBlock?.type === "text" ? textBlock.text : "",
 						partial,
 					});
 				}
