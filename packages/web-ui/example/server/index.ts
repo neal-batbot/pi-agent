@@ -11,7 +11,14 @@ const PORT = Number(process.env.PORT || 3001);
 const DIFY_BASE_URL = (process.env.DIFY_BASE_URL || "http://156.224.28.114/v1").replace(/\/+$/, "");
 const DIFY_API_KEY = process.env.DIFY_API_KEY || "";
 
-const DROP_EVENTS = new Set(["ping", "agent_log", "agent_thought", "tts_message", "tts_message_end"]);
+const DROP_EVENTS = new Set(["ping", "agent_log", "tts_message", "tts_message_end"]);
+
+/** Set `DIFY_FORWARD_AGENT_THOUGHT=0` or `false` to disable agent_thought forwarding. */
+const FORWARD_AGENT_THOUGHT =
+	process.env.DIFY_FORWARD_AGENT_THOUGHT !== "0" && process.env.DIFY_FORWARD_AGENT_THOUGHT !== "false";
+
+const MAX_AGENT_THOUGHT_CHARS = 720;
+const MAX_AGENT_THOUGHT_EVENTS_PER_STREAM = 64;
 
 const FIRST_MESSAGE_HINT_MS = 60_000;
 const STREAM_HARD_LIMIT_MS = 600_000;
@@ -79,6 +86,30 @@ function parseSseEvent(rawEvent: string): DifyEventPayload | null {
 	} catch {
 		return null;
 	}
+}
+
+function extractAgentThoughtText(payload: DifyEventPayload): string {
+	const data = payload.data as Record<string, unknown> | undefined;
+	const thoughtTop = payload.thought;
+	const candidates: unknown[] = [
+		typeof thoughtTop === "string" ? thoughtTop : undefined,
+		payload.answer,
+		payload.message,
+		data?.thought,
+		data?.message,
+		data?.tool_input,
+		data?.observation,
+	];
+	for (const candidate of candidates) {
+		if (typeof candidate === "string" && candidate.trim()) {
+			return candidate.trim();
+		}
+	}
+	return "";
+}
+
+function sanitizeThoughtSnippet(text: string): string {
+	return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
@@ -197,6 +228,7 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 	let syntheticSent = false;
 	let conversationId: string | undefined;
 	let responseId: string | undefined;
+	let agentThoughtForwarded = 0;
 	const user = upstreamBody.user as string;
 
 	const hintInterval = setInterval(() => {
@@ -248,6 +280,22 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 			(typeof payload.id === "string" && payload.id) ||
 			responseId;
 
+		if (ev === "agent_thought") {
+			if (!FORWARD_AGENT_THOUGHT || agentThoughtForwarded >= MAX_AGENT_THOUGHT_EVENTS_PER_STREAM) {
+				return;
+			}
+			const raw = extractAgentThoughtText(payload);
+			const sanitized = sanitizeThoughtSnippet(raw);
+			if (!sanitized) return;
+			const clipped =
+				sanitized.length > MAX_AGENT_THOUGHT_CHARS
+					? `${sanitized.slice(0, MAX_AGENT_THOUGHT_CHARS - 1)}…`
+					: sanitized;
+			agentThoughtForwarded += 1;
+			res.write(`data: ${JSON.stringify({ event: "thought_delta", text: clipped })}\n\n`);
+			return;
+		}
+
 		if (ev === "workflow_started") {
 			res.write(
 				`data: ${JSON.stringify({
@@ -282,6 +330,8 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 			const data = payload.data as Record<string, unknown> | undefined;
 			const title = typeof data?.title === "string" ? data.title : "Node";
 			const nodeId = typeof data?.node_id === "string" ? data.node_id : undefined;
+			const nodeType = typeof data?.node_type === "string" ? data.node_type : undefined;
+			const index = typeof data?.index === "number" ? data.index : undefined;
 			const rawStatus = typeof data?.status === "string" ? data.status : "succeeded";
 			const status =
 				rawStatus === "failed"
@@ -303,6 +353,8 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 					event: "node_progress",
 					title,
 					node_id: nodeId,
+					node_type: nodeType,
+					index,
 					status,
 					elapsed: typeof elapsed === "number" && Number.isFinite(elapsed) ? elapsed : undefined,
 				})}\n\n`,

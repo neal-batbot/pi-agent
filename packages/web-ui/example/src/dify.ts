@@ -2,6 +2,7 @@
 
 import type { AssistantMessage, Context, Model, SimpleStreamOptions, Usage } from "../../../ai/dist/types.js";
 import { createAssistantMessageEventStream } from "../../../ai/dist/utils/event-stream.js";
+import { narrativeRunningLine } from "./dify-process-copy.js";
 
 /** Upstream Dify app URL (metadata only; chat traffic goes through the local BFF). */
 export const DIFY_BASE_URL = "http://156.224.28.114/v1";
@@ -53,6 +54,8 @@ type DifyEventPayload = {
 		usage?: DifyUsage;
 	};
 	usage?: DifyUsage;
+	/** BFF forwards capped agent_thought snippets as `thought_delta`. */
+	text?: string;
 };
 
 type DifyHistoryMessage = {
@@ -169,30 +172,84 @@ function createPartialMessage(model: Model<any>): AssistantMessage {
 	};
 }
 
-function formatNodeProgressLine(payload: DifyEventPayload): string {
+/** Stable id for correlating node_started -> node_finished when `node_id` is missing. */
+function stableNodeProgressKey(payload: DifyEventPayload): string {
+	const id = typeof payload.node_id === "string" && payload.node_id.length > 0 ? payload.node_id : "";
+	if (id) return id;
+	const title = typeof payload.title === "string" ? payload.title : "node";
+	const idx = typeof payload.index === "number" ? String(payload.index) : "na";
+	return `${title}\0${idx}`;
+}
+
+function sanitizeInlineCodeSegment(value: string): string {
+	return value.replace(/`/g, "'");
+}
+
+/** Compact narrative header (goal folded into collapsed Thinking chrome). */
+function formatProgressSectionMarkdown(): string {
+	return "## Progress\n\n";
+}
+
+function formatWorkflowCompletionFooter(payload: DifyEventPayload): string {
+	const elapsed =
+		typeof payload.elapsed === "number" && Number.isFinite(payload.elapsed) ? payload.elapsed : undefined;
+	const ok = payload.status === "succeeded";
+	const upstreamPart = elapsed !== undefined ? `（workflow ${elapsed.toFixed(2)}s）` : "";
+	if (ok) {
+		return `\n_检索与验证完成${upstreamPart}，以下是结论与依据_\n`;
+	}
+	return `\n_流程未完成${upstreamPart}，请查看下方说明或重试_\n`;
+}
+
+function formatImplicitStreamCompletionFooter(): string {
+	return `\n_检索与验证完成，以下是结论与依据_\n`;
+}
+
+/** Wall-clock duration since first progress in this browser stream (not Dify server clock). */
+function formatWallClockFooter(streamStartedAt: number): string {
+	const ms = Date.now() - streamStartedAt;
+	return `\n_Wall clock · ${formatDurationHuman(ms)}_\n`;
+}
+
+function formatDurationHuman(ms: number): string {
+	const sec = Math.max(0, Math.floor(ms / 1000));
+	const h = Math.floor(sec / 3600);
+	const m = Math.floor((sec % 3600) / 60);
+	const s = sec % 60;
+	if (h > 0) return `${h}h ${m}m ${s}s`;
+	if (m > 0) return `${m}m ${s}s`;
+	return `${s}s`;
+}
+
+/**
+ * One table row per completed node. Completion order is assumed to match pipeline order
+ * (thinking_delta only appends).
+ */
+function formatFinishedNodeTableRow(ordinal: number, payload: DifyEventPayload, fallbackType?: string): string {
 	const title = typeof payload.title === "string" ? payload.title : "Step";
-	const rawStatus = payload.status;
-	const status = typeof rawStatus === "string" ? rawStatus : typeof rawStatus === "number" ? String(rawStatus) : "";
-
-	if (status === "started") {
-		return `[Workflow started]\n`;
+	const safeTitle = title.replace(/\|/g, "\\|").replace(/\*/g, "\\*");
+	const rawType =
+		(typeof payload.node_type === "string" && payload.node_type) ||
+		(fallbackType && fallbackType.length > 0 ? fallbackType : "node");
+	const nodeType = sanitizeInlineCodeSegment(rawType).replace(/\|/g, "\\|");
+	const elapsed =
+		typeof payload.elapsed === "number" && Number.isFinite(payload.elapsed) ? payload.elapsed : undefined;
+	const failed = payload.status === "failed";
+	let timeCell: string;
+	if (failed) {
+		timeCell = elapsed !== undefined ? `failed (${elapsed.toFixed(2)}s)` : "failed";
+	} else {
+		timeCell = elapsed !== undefined ? `${elapsed.toFixed(2)}s` : "—";
 	}
+	timeCell = timeCell.replace(/\|/g, "\\|");
+	return `| ${ordinal} | ${safeTitle} | ${nodeType} | ${timeCell} |\n`;
+}
 
-	if (status === "running") {
-		const kind = typeof payload.node_type === "string" ? payload.node_type : "";
-		const suffix = kind ? ` (${kind})` : "";
-		return `[Running] ${title}${suffix}\n`;
-	}
-
-	if (status === "succeeded" || status === "failed") {
-		const elapsedSec =
-			typeof payload.elapsed === "number" && Number.isFinite(payload.elapsed) ? payload.elapsed : undefined;
-		const timePart = elapsedSec !== undefined ? ` ${elapsedSec.toFixed(2)}s` : "";
-		const tag = status === "failed" ? "Failed" : "Done";
-		return `[${tag}${timePart}] ${title}\n`;
-	}
-
-	return `[${status}] ${title}\n`;
+function formatThoughtBlockquote(text: string): string {
+	const normalized = text.trim().replace(/\r\n/g, "\n");
+	const lines = normalized.split("\n").map((line) => line.replace(/^>\s?/, ""));
+	const quoted = lines.map((line) => `> ${line}`).join("\n");
+	return `\n${quoted}\n\n`;
 }
 
 function createErrorMessage(model: Model<any>, message: string, reason: "error" | "aborted") {
@@ -376,6 +433,55 @@ export function createDifyStreamFn(config?: {
 				let buffer = "";
 				let messageEnded = false;
 
+				const runningNodes = new Map<string, { title: string; nodeType: string; index?: number }>();
+				const finishedProgressKeys = new Set<string>();
+				let progressSectionEmitted = false;
+				const auditRows: string[] = [];
+				let auditFlushed = false;
+				let narrativeCompletionEmitted = false;
+				let progressWallClockStart: number | undefined;
+				let wallClockFooterEmitted = false;
+				let completedStepOrdinal = 0;
+
+				function ensureProgressSectionHeader() {
+					if (progressSectionEmitted) return;
+					progressSectionEmitted = true;
+					appendThinkingMarkdown(formatProgressSectionMarkdown());
+				}
+
+				function flushAuditTable() {
+					if (auditFlushed || auditRows.length === 0) return;
+					auditFlushed = true;
+					appendThinkingMarkdown(
+						`\n\n| # | Step | Type | Time |\n| --- | --- | --- | --- |\n${auditRows.join("")}`,
+					);
+				}
+
+				function appendThinkingMarkdown(delta: string) {
+					if (progressWallClockStart === undefined) {
+						progressWallClockStart = Date.now();
+					}
+					ensureThinkingStarted();
+					const block = partial.content[thinkingContentIndex];
+					if (block?.type === "thinking") {
+						block.thinking += delta;
+					}
+					stream.push({
+						type: "thinking_delta",
+						contentIndex: thinkingContentIndex,
+						delta,
+						partial,
+					});
+				}
+
+				function appendWallClockFooterOnce() {
+					if (wallClockFooterEmitted || progressWallClockStart === undefined || !thinkingOpen) {
+						return;
+					}
+					wallClockFooterEmitted = true;
+					appendThinkingMarkdown(formatWallClockFooter(progressWallClockStart));
+				}
+
 				while (true) {
 					const { value, done } = await reader.read();
 					if (done) break;
@@ -399,24 +505,68 @@ export function createDifyStreamFn(config?: {
 							config?.setConversationId?.(payload.conversation_id);
 						}
 
+						if (payload.event === "thought_delta") {
+							const thoughtText = typeof payload.text === "string" ? payload.text : "";
+							if (!thoughtText.trim()) {
+								continue;
+							}
+							appendThinkingMarkdown(formatThoughtBlockquote(thoughtText));
+							continue;
+						}
+
 						if (payload.event === "node_progress") {
-							ensureThinkingStarted();
-							const line = formatNodeProgressLine(payload);
-							const block = partial.content[thinkingContentIndex];
-							if (block?.type === "thinking") {
-								block.thinking += line;
+							const title = typeof payload.title === "string" ? payload.title : "";
+
+							if (title === "Workflow" && payload.status === "started") {
+								ensureProgressSectionHeader();
+								continue;
 							}
-							stream.push({
-								type: "thinking_delta",
-								contentIndex: thinkingContentIndex,
-								delta: line,
-								partial,
-							});
-							const workflowDone =
-								payload.title === "Workflow" && (payload.status === "succeeded" || payload.status === "failed");
-							if (workflowDone) {
+
+							if (title === "Workflow" && (payload.status === "succeeded" || payload.status === "failed")) {
+								const wfKey = "__workflow_finished__";
+								if (!finishedProgressKeys.has(wfKey)) {
+									finishedProgressKeys.add(wfKey);
+									appendThinkingMarkdown(formatWorkflowCompletionFooter(payload));
+									flushAuditTable();
+									narrativeCompletionEmitted = true;
+								}
+								appendWallClockFooterOnce();
 								endThinkingIfOpen();
+								continue;
 							}
+
+							if (payload.status === "running") {
+								const key = stableNodeProgressKey(payload);
+								const stepTitle = typeof payload.title === "string" ? payload.title : "Step";
+								const nt = typeof payload.node_type === "string" ? payload.node_type : "";
+								runningNodes.set(key, {
+									title: stepTitle,
+									nodeType: nt,
+									index: typeof payload.index === "number" ? payload.index : undefined,
+								});
+								ensureProgressSectionHeader();
+								appendThinkingMarkdown(`- ${narrativeRunningLine(stepTitle, nt)}\n`);
+								continue;
+							}
+
+							if (payload.status === "succeeded" || payload.status === "failed") {
+								const key = stableNodeProgressKey(payload);
+								const meta = runningNodes.get(key);
+								runningNodes.delete(key);
+								if (finishedProgressKeys.has(key)) {
+									continue;
+								}
+								finishedProgressKeys.add(key);
+								const merged: DifyEventPayload = {
+									...payload,
+									node_type: payload.node_type ?? meta?.nodeType,
+								};
+								completedStepOrdinal += 1;
+								ensureProgressSectionHeader();
+								auditRows.push(formatFinishedNodeTableRow(completedStepOrdinal, merged, meta?.nodeType));
+								continue;
+							}
+
 							continue;
 						}
 
@@ -466,6 +616,12 @@ export function createDifyStreamFn(config?: {
 									});
 								}
 							}
+							if (!narrativeCompletionEmitted && (completedStepOrdinal > 0 || progressSectionEmitted)) {
+								appendThinkingMarkdown(formatImplicitStreamCompletionFooter());
+								flushAuditTable();
+								narrativeCompletionEmitted = true;
+							}
+							appendWallClockFooterOnce();
 							endThinkingIfOpen();
 							messageEnded = true;
 							break;
@@ -495,6 +651,12 @@ export function createDifyStreamFn(config?: {
 					}
 				}
 
+				if (!narrativeCompletionEmitted && (completedStepOrdinal > 0 || progressSectionEmitted)) {
+					appendThinkingMarkdown(formatImplicitStreamCompletionFooter());
+					flushAuditTable();
+					narrativeCompletionEmitted = true;
+				}
+				appendWallClockFooterOnce();
 				endThinkingIfOpen();
 
 				if (textStarted && textContentIdx >= 0) {
