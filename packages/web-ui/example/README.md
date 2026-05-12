@@ -2,6 +2,26 @@
 
 This is a minimal example showing how to use `@earendil-works/pi-web-ui` in a web application.
 
+## Quick Start
+
+From the monorepo root:
+
+```bash
+npm install
+cd packages/web-ui/example
+cp .env.example .env
+# set DIFY_API_KEY in .env
+npm run dev
+```
+
+Open the Vite URL printed in the terminal (typically `http://localhost:5173`).
+
+Optional BFF smoke test (with dev server already running):
+
+```bash
+npm run e2e:bff
+```
+
 ## Setup
 
 ```bash
@@ -43,7 +63,24 @@ This example demonstrates:
 - **ChatPanel** - The main chat interface component
 - **System Prompt** - Custom configuration for the AI assistant
 - **Tools** - JavaScript REPL and artifacts tool
-- **Dify BFF** - SSE filtering (workflow/node noise, thinking blocks), soft timeout hint, optional `/messages` fallback
+- **Dify BFF** - SSE filtering, workflow/node progress forwarding, bounded `agent_thought -> thought_delta`, soft timeout hint, optional `/messages` fallback
+- **Progress/Thinking UX** - Narrative progress bullets while running, then buffered technical audit table flush at completion
+
+## Progress and Thinking Behavior
+
+The example intentionally separates two layers of visibility:
+
+- **Narrative progress (default readability)**  
+  During streaming, `node_running` events are rendered as short, user-readable bullets (for example: retrieval, denoising, branch selection).
+- **Technical audit trail (post-run traceability)**  
+  `node_finished` rows are buffered in memory and flushed once at workflow completion (`workflow_finished` / `message_end` / stream end).  
+  This avoids interleaving bullets and table rows in append-only thinking output.
+
+Current heading and copy style:
+
+- Heading: `## Progress`
+- Running lines: English per-node semantic mapping (with fallback `Running "<step>"`)
+- Completion footer: includes workflow completion status and keeps wall-clock timing output
 
 ## Configuration
 
@@ -54,6 +91,7 @@ This example demonstrates:
 | `DIFY_API_KEY` | Yes | Dify app Service API key (server only) |
 | `DIFY_BASE_URL` | No | Default `http://156.224.28.114/v1` |
 | `PORT` | No | BFF listen port, default `3001` |
+| `DIFY_FORWARD_AGENT_THOUGHT` | No | Forward `agent_thought` as `thought_delta` (`1`/unset = on, `0`/`false` = off) |
 
 Frontend base path: `VITE_BFF_URL` (default `/api`).
 

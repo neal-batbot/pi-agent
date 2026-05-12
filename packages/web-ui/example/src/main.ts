@@ -22,6 +22,7 @@ import { html, render } from "lit";
 import { Bell, History, Plus, Settings } from "lucide";
 import { Agent } from "../../../agent/dist/agent.js";
 import type { AgentMessage } from "../../../agent/dist/types.js";
+import type { SessionMetadata } from "../../src/storage/types.js";
 import "./app.css";
 import { icon } from "@mariozechner/mini-lit";
 import { Button } from "@mariozechner/mini-lit/dist/Button.js";
@@ -78,6 +79,7 @@ let agent: Agent;
 let chatPanel: ChatPanel;
 let agentUnsubscribe: (() => void) | undefined;
 let currentDifyConversationId: string | undefined;
+let recentSessions: SessionMetadata[] = [];
 const difyUserId = getDifyUserId();
 
 const generateTitle = (messages: AgentMessage[]): string => {
@@ -108,6 +110,32 @@ const shouldSaveSession = (messages: AgentMessage[]): boolean => {
 	const hasUserMsg = messages.some((m) => m.role === "user");
 	const hasAssistantMsg = messages.some((m) => m.role === "assistant");
 	return hasUserMsg && hasAssistantMsg;
+};
+
+const formatRelativeTime = (isoTime: string): string => {
+	const timestamp = Date.parse(isoTime);
+	if (!Number.isFinite(timestamp)) return "unknown";
+	const deltaMs = Date.now() - timestamp;
+	const deltaMinutes = Math.floor(deltaMs / 60000);
+	if (deltaMinutes < 1) return "just now";
+	if (deltaMinutes < 60) return `${deltaMinutes}m ago`;
+	const deltaHours = Math.floor(deltaMinutes / 60);
+	if (deltaHours < 24) return `${deltaHours}h ago`;
+	const deltaDays = Math.floor(deltaHours / 24);
+	if (deltaDays < 7) return `${deltaDays}d ago`;
+	return new Date(timestamp).toLocaleDateString();
+};
+
+const refreshRecentSessions = async () => {
+	if (!storage.sessions) {
+		recentSessions = [];
+		return;
+	}
+	const metadata = await storage.sessions.getAllMetadata();
+	recentSessions = metadata
+		.slice()
+		.sort((a, b) => Date.parse(b.lastModified) - Date.parse(a.lastModified))
+		.slice(0, 20);
 };
 
 const saveSession = async () => {
@@ -158,6 +186,7 @@ const saveSession = async () => {
 		if (currentDifyConversationId) {
 			setStoredDifyConversationId(currentSessionId, currentDifyConversationId);
 		}
+		await refreshRecentSessions();
 	} catch (err) {
 		console.error("Failed to save session:", err);
 	}
@@ -266,6 +295,7 @@ const loadSession = async (sessionId: string): Promise<boolean> => {
 		tools: [],
 	});
 
+	await refreshRecentSessions();
 	updateUrl(sessionId);
 	renderApp();
 	return true;
@@ -278,6 +308,20 @@ const newSession = () => {
 	window.location.href = url.toString();
 };
 
+const openSessionList = () => {
+	SessionListDialog.open(
+		async (sessionId) => {
+			await loadSession(sessionId);
+		},
+		(deletedSessionId) => {
+			// Only reload if the current session was deleted
+			if (deletedSessionId === currentSessionId) {
+				newSession();
+			}
+		},
+	);
+};
+
 // ============================================================================
 // RENDER
 // ============================================================================
@@ -286,37 +330,66 @@ const renderApp = () => {
 	if (!app) return;
 
 	const appHtml = html`
-		<div class="w-full h-screen flex flex-col bg-background text-foreground overflow-hidden">
-			<!-- Header -->
-			<div class="flex items-center justify-between border-b border-border shrink-0">
-				<div class="flex items-center gap-2 px-4 py-">
-					${Button({
-						variant: "ghost",
-						size: "sm",
-						children: icon(History, "sm"),
-						onClick: () => {
-							SessionListDialog.open(
-								async (sessionId) => {
-									await loadSession(sessionId);
-								},
-								(deletedSessionId) => {
-									// Only reload if the current session was deleted
-									if (deletedSessionId === currentSessionId) {
-										newSession();
-									}
-								},
-							);
-						},
-						title: "Sessions",
-					})}
-					${Button({
-						variant: "ghost",
-						size: "sm",
-						children: icon(Plus, "sm"),
-						onClick: newSession,
-						title: "New Session",
-					})}
+		<div class="example-shell">
+			<aside class="example-sidebar">
+				<div class="example-sidebar-top">
+					<button class="example-primary-action" @click=${newSession}>
+						<span class="example-action-icon">${icon(Plus, "sm")}</span>
+						<span class="sidebar-label">New chat</span>
+					</button>
+					<div class="example-search-wrap">
+						<input class="example-sidebar-search" placeholder="Search chats" />
+					</div>
+					<button class="example-sidebar-item" @click=${openSessionList} title="Sessions">
+						<span class="example-action-icon">${icon(History, "sm")}</span>
+						<span class="sidebar-label">Recent</span>
+					</button>
+				</div>
 
+				<div class="example-sidebar-recent">
+					<div class="example-sidebar-section-title sidebar-label">Recent</div>
+					${
+						recentSessions.length === 0
+							? html`<div class="example-recent-placeholder sidebar-label">No recent chats yet.</div>`
+							: html`<div class="example-recent-list">
+									${recentSessions.map(
+										(session) => html`<button
+											class="example-recent-item ${session.id === currentSessionId ? "is-active" : ""}"
+											@click=${async () => {
+												await loadSession(session.id);
+											}}
+											title=${session.title}
+										>
+											<span class="example-recent-title">${session.title || "Untitled chat"}</span>
+											<span class="example-recent-preview">${session.preview || "No preview available"}</span>
+											<span class="example-recent-time">${formatRelativeTime(session.lastModified)}</span>
+										</button>`,
+									)}
+								</div>`
+					}
+				</div>
+
+				<div class="example-sidebar-bottom">
+					${Button({
+						variant: "ghost",
+						size: "sm",
+						children: html`<span class="example-action-icon">${icon(Settings, "sm")}</span>
+							<span class="sidebar-label">Settings</span>`,
+						onClick: () => SettingsDialog.open([new ProvidersModelsTab(), new ProxyTab()]),
+						title: "Settings",
+					})}
+					<div class="example-theme-row">
+						<span class="sidebar-label">Theme</span>
+						<theme-toggle></theme-toggle>
+					</div>
+					<div class="example-account-pill">
+						<span class="sidebar-label">Jonathan</span>
+					</div>
+				</div>
+			</aside>
+
+			<div class="example-main-panel">
+				<div class="example-main-topbar">
 					${
 						currentTitle
 							? isEditingTitle
@@ -324,7 +397,7 @@ const renderApp = () => {
 									${Input({
 										type: "text",
 										value: currentTitle,
-										className: "text-sm w-64",
+										className: "session-title-input text-sm w-72",
 										onChange: async (e: Event) => {
 											const newTitle = (e.target as HTMLInputElement).value.trim();
 											if (newTitle && newTitle !== currentTitle && storage.sessions && currentSessionId) {
@@ -351,12 +424,12 @@ const renderApp = () => {
 									})}
 								</div>`
 								: html`<button
-									class="px-2 py-1 text-sm text-foreground hover:bg-secondary rounded transition-colors"
+									class="example-title-button"
 									@click=${() => {
 										isEditingTitle = true;
 										renderApp();
 										requestAnimationFrame(() => {
-											const input = app?.querySelector('input[type="text"]') as HTMLInputElement;
+											const input = app?.querySelector(".session-title-input input") as HTMLInputElement;
 											if (input) {
 												input.focus();
 												input.select();
@@ -367,39 +440,47 @@ const renderApp = () => {
 								>
 									${currentTitle}
 								</button>`
-							: html`<span class="text-base font-semibold text-foreground">mcuAgent_v2 - Dify</span>`
+							: html`<span class="example-title-label">mcuAgent_v2 - Dify</span>`
 					}
+					<div class="example-topbar-actions">
+						${Button({
+							variant: "ghost",
+							size: "sm",
+							children: icon(Bell, "sm"),
+							onClick: () => {
+								// Demo: Inject custom message (will appear on next agent run)
+								if (agent) {
+									agent.steer(
+										createSystemNotification(
+											"This is a custom message! It appears in the UI but is never sent to the LLM.",
+										),
+									);
+								}
+							},
+							title: "Demo: Add Custom Notification",
+						})}
+					</div>
 				</div>
-				<div class="flex items-center gap-1 px-2">
-					${Button({
-						variant: "ghost",
-						size: "sm",
-						children: icon(Bell, "sm"),
-						onClick: () => {
-							// Demo: Inject custom message (will appear on next agent run)
-							if (agent) {
-								agent.steer(
-									createSystemNotification(
-										"This is a custom message! It appears in the UI but is never sent to the LLM.",
-									),
-								);
-							}
-						},
-						title: "Demo: Add Custom Notification",
-					})}
-					<theme-toggle></theme-toggle>
-					${Button({
-						variant: "ghost",
-						size: "sm",
-						children: icon(Settings, "sm"),
-						onClick: () => SettingsDialog.open([new ProvidersModelsTab(), new ProxyTab()]),
-						title: "Settings",
-					})}
+
+				<div class="example-chat-wrap">
+					<div class="example-chat-surface">
+						${
+							agent?.state.messages.length === 0
+								? html`<div class="example-empty-state">
+									<h1 class="example-empty-title">How can I help you today?</h1>
+									<div class="example-empty-actions">
+										<button class="example-empty-action">Create image</button>
+										<button class="example-empty-action">Summarize notes</button>
+										<button class="example-empty-action">Analyze text</button>
+									</div>
+								</div>`
+								: ""
+						}
+						<div class="example-chat-panel-wrap">${chatPanel}</div>
+						<div class="example-chat-footnote">AI can make mistakes. Verify important details.</div>
+					</div>
 				</div>
 			</div>
-
-			<!-- Chat Panel -->
-			${chatPanel}
 		</div>
 	`;
 
@@ -431,6 +512,7 @@ async function initApp() {
 
 	// Create ChatPanel
 	chatPanel = new ChatPanel();
+	await refreshRecentSessions();
 
 	// Check for session in URL
 	const urlParams = new URLSearchParams(window.location.search);
