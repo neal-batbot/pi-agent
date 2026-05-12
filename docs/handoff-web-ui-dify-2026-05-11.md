@@ -1,7 +1,7 @@
 # Web-UI + Dify 接入交接文档
 
 初版日期：2026-05-11  
-最近修订：2026-05-12  
+最近修订：2026-05-13  
 
 范围：`packages/web-ui`（含 `packages/web-ui/example`）+ `packages/agent` + `packages/ai`（生成文件）
 
@@ -20,6 +20,30 @@
   - `conversation_id`：按 sessionId 维度持久化（localStorage）
 
 ## 3. 修改点概览（按影响面）
+
+### 3.0 最新变更（2026-05-13）
+
+- `packages/web-ui/example/src/dify.ts`
+  - 将 thinking 进度从「节点运行与技术表格交错追加」改为 **buffer-then-flush**：
+    - `node_running`：仅追加叙事 bullet（用户可读进度）
+    - `node_finished`：仅缓存审计表格行（`auditRows[]`）
+    - workflow 结束 / `message_end` / stream 末尾：一次性 `flushAuditTable()` 输出完整技术表格
+  - 默认进度标题改为英文 `## Progress`，减少中英混杂。
+  - 保留 workflow completion footer 与 wall-clock footer（用于收口和时长感知）。
+- `packages/web-ui/example/src/dify-process-copy.ts`
+  - 叙事文案从粗粒度 phase label 改回 **per-node 语义映射**，并统一为英文文案：
+    - `用户输入/start` → `Parsed your goal and split retrieval paths`
+    - `search memory/http-request` → `Searching prior clues and relevant context`
+    - `get memory/code` → `Extracted high-signal snippets and denoising`
+    - `intention/llm` → `Choosing the best retrieval strategy and angle`
+    - `router/if-else` → `Selected execution branch and deep processing`
+    - `Agent/agent` → `Agent running: multi-step retrieval and synthesis`
+  - fallback：`Running "{step}"`。
+- `packages/web-ui/example/server/index.ts`
+  - 增加 `agent_thought -> thought_delta` 的受控前传能力（可配置开关、条数与长度上限），用于前端 thinking 区持续显示有信息量的推理片段。
+- `packages/web-ui/src/components/ThinkingBlock.ts` + `packages/web-ui/src/utils/i18n.ts`
+  - 折叠头支持流式状态与耗时显示（如 `In progress · Elapsed · 12s`）。
+  - 折叠摘要逻辑过滤表格与技术噪声，优先展示最后一条可读进度语句。
 
 ### 3.1 Agent streaming 状态
 
