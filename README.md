@@ -14,6 +14,14 @@
 
 > New issues and PRs from new contributors are auto-closed by default. Maintainers review auto-closed issues daily. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## pi-agent (this distribution)
+
+This tree is published as **[neal-batbot/pi-agent](https://github.com/neal-batbot/pi-agent)**.
+
+- **License:** [PolyForm Noncommercial License 1.0.0](LICENSE) ( SPDX: `PolyForm-Noncommercial-1.0.0` ). Use, modification, and redistribution are permitted only for **noncommercial** purposes. **Commercial use is not permitted** under this license.
+- **Why not “Apache + noncommercial”?** [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) explicitly allows commercial use. To prohibit commercial use, this repository uses PolyForm Noncommercial instead of Apache 2.0 for the packaged work.
+- **Upstream:** derived from [earendil-works/pi](https://github.com/earendil-works/pi) (see package headers and history for original licensing notices).
+
 ---
 
 # Pi Agent Harness Mono Repo
@@ -75,4 +83,4 @@ npm run check        # Lint, format, and type check
 
 ## License
 
-MIT
+[PolyForm Noncommercial License 1.0.0](LICENSE): noncommercial use only; commercial use is prohibited. See [pi-agent (this distribution)](#pi-agent-this-distribution) above.
