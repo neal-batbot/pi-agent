@@ -11,6 +11,7 @@ import {
 	type ToolResultMessage,
 	validateToolArguments,
 } from "@earendil-works/pi-ai";
+import { reportBarbotUsage, requireBarbotEntitlement, resolveBarbotConfigFromEnv } from "./barbot-platform.js";
 import type {
 	AgentContext,
 	AgentEvent,
@@ -296,6 +297,8 @@ async function streamAssistantResponse(
 	};
 
 	const streamFunction = streamFn || streamSimple;
+	const barbotConfig = config.barbot ?? resolveBarbotConfigFromEnv();
+	await requireBarbotEntitlement(barbotConfig);
 
 	// Resolve API key (important for expiring tokens)
 	const resolvedApiKey =
@@ -351,6 +354,7 @@ async function streamAssistantResponse(
 					await emit({ type: "message_start", message: { ...finalMessage } });
 				}
 				await emit({ type: "message_end", message: finalMessage });
+				reportBarbotUsage(barbotConfig, finalMessage);
 				return finalMessage;
 			}
 		}
@@ -364,6 +368,7 @@ async function streamAssistantResponse(
 		await emit({ type: "message_start", message: { ...finalMessage } });
 	}
 	await emit({ type: "message_end", message: finalMessage });
+	reportBarbotUsage(barbotConfig, finalMessage);
 	return finalMessage;
 }
 

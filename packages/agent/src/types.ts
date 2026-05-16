@@ -136,6 +136,16 @@ export interface AgentLoopConfig extends SimpleStreamOptions {
 	model: Model<any>;
 
 	/**
+	 * Optional Barbot Platform API config. When present, the loop checks entitlement
+	 * before provider calls and reports final assistant usage asynchronously.
+	 */
+	barbot?: {
+		baseUrl: string;
+		apiKey: string;
+		productCode: string;
+	};
+
+	/**
 	 * Converts AgentMessage[] to LLM-compatible Message[] before each LLM call.
 	 *
 	 * Each AgentMessage must be converted to a UserMessage, AssistantMessage, or ToolResultMessage

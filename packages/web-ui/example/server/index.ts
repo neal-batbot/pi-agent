@@ -10,6 +10,24 @@ import { URL } from "node:url";
 const PORT = Number(process.env.PORT || 3001);
 const DIFY_BASE_URL = (process.env.DIFY_BASE_URL || "http://156.224.28.114/v1").replace(/\/+$/, "");
 const DIFY_API_KEY = process.env.DIFY_API_KEY || "";
+const BARBOT_BASE_URL = (process.env.BARBOT_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
+const BARBOT_AUDIENCE = process.env.BARBOT_WEB_AUDIENCE || "vector-web-ui";
+const BARBOT_USAGE_TOKEN = process.env.BARBOT_USAGE_TOKEN || process.env.BARBOT_API_KEY || "";
+const BARBOT_USAGE_PRODUCT = process.env.BARBOT_USAGE_PRODUCT || "pi-web-ui";
+const BARBOT_USAGE_APP_ID = process.env.BARBOT_USAGE_APP_ID || "pi-web-ui";
+const BARBOT_USAGE_MODEL = process.env.BARBOT_USAGE_MODEL || "mcuAgent_v2";
+const BARBOT_USAGE_PROVIDER = process.env.BARBOT_USAGE_PROVIDER || "dify";
+const OPENAI_COMPAT_BASE_URL = (
+	process.env.NEXTOPENAI_BASE_URL ||
+	process.env.OPENAI_BASE_URL ||
+	"https://dragoncode.codes"
+).replace(/\/+$/, "");
+const OPENAI_COMPAT_API_KEY = process.env.NEXTOPENAI_API_KEY || process.env.OPENAI_API_KEY || "";
+const OPENAI_COMPAT_PROVIDER = process.env.NEXTOPENAI_PROVIDER || "test_dragoncode";
+const OPENAI_COMPAT_MODELS = (process.env.NEXTOPENAI_MODELS || process.env.OPENAI_MODEL || "gpt-5.5")
+	.split(",")
+	.map((model) => model.trim())
+	.filter(Boolean);
 
 const DROP_EVENTS = new Set(["ping", "agent_log", "tts_message", "tts_message_end"]);
 
@@ -45,6 +63,55 @@ function sendJson(req: http.IncomingMessage, res: http.ServerResponse, status: n
 	res.end(JSON.stringify(body));
 }
 
+function getForwardedCookie(req: http.IncomingMessage) {
+	return typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+}
+
+function getBearerToken(req: http.IncomingMessage) {
+	const authorization = req.headers.authorization;
+	if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
+		return "";
+	}
+	return authorization.slice("Bearer ".length).trim();
+}
+
+async function proxyBarbotJson(req: http.IncomingMessage, res: http.ServerResponse, path: string, init?: RequestInit) {
+	try {
+		const response = await fetch(`${BARBOT_BASE_URL}${path}`, {
+			...init,
+			headers: {
+				Cookie: getForwardedCookie(req),
+				...(init?.headers || {}),
+			},
+		});
+		const text = await response.text();
+		res.writeHead(response.status, {
+			"Content-Type": response.headers.get("content-type") || "application/json; charset=utf-8",
+			...corsHeaders(req),
+		});
+		res.end(text);
+	} catch (error) {
+		sendJson(req, res, 502, {
+			error: error instanceof Error ? error.message : "Barbot request failed",
+		});
+	}
+}
+
+function redirectToBarbotAuthorize(req: http.IncomingMessage, res: http.ServerResponse, url: URL) {
+	const redirectUri = url.searchParams.get("redirectUri") || "http://localhost:5173/auth/callback";
+	const state = url.searchParams.get("state") || "/";
+	const audience = url.searchParams.get("audience") || BARBOT_AUDIENCE;
+	const authorizeUrl = new URL("/zh/authorize-extension", BARBOT_BASE_URL);
+	authorizeUrl.searchParams.set("audience", audience);
+	authorizeUrl.searchParams.set("redirectUri", redirectUri);
+	authorizeUrl.searchParams.set("state", state);
+	res.writeHead(302, {
+		Location: authorizeUrl.toString(),
+		...corsHeaders(req),
+	});
+	res.end();
+}
+
 /** Strip fully buffered `<think>...</think>` blocks (Dify / Claude-style). */
 function stripThinkingComplete(text: string): string {
 	return text.replace(/<think\b[\s\S]*?<\/think>/gi, "");
@@ -61,7 +128,20 @@ type DifyEventPayload = {
 	conversation_id?: string;
 	task_id?: string;
 	metadata?: unknown;
+	usage?: unknown;
 	[key: string]: unknown;
+};
+
+type DifyUsage = {
+	prompt_tokens?: number;
+	completion_tokens?: number;
+	total_tokens?: number;
+};
+
+type OpenAICompatUsage = {
+	input_tokens?: number;
+	output_tokens?: number;
+	total_tokens?: number;
 };
 
 function parseSseChunks(buffer: string) {
@@ -110,6 +190,289 @@ function extractAgentThoughtText(payload: DifyEventPayload): string {
 
 function sanitizeThoughtSnippet(text: string): string {
 	return text.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").trim();
+}
+
+function extractDifyUsage(payload: DifyEventPayload): DifyUsage | undefined {
+	const metadata = payload.metadata as Record<string, unknown> | undefined;
+	const candidates = [metadata?.usage, payload.usage];
+	for (const candidate of candidates) {
+		if (!candidate || typeof candidate !== "object") continue;
+		const usage = candidate as Record<string, unknown>;
+		const promptTokens = Number(usage.prompt_tokens ?? 0);
+		const completionTokens = Number(usage.completion_tokens ?? 0);
+		const totalTokens = Number(usage.total_tokens ?? promptTokens + completionTokens);
+		if (promptTokens > 0 || completionTokens > 0 || totalTokens > 0) {
+			return {
+				prompt_tokens: Number.isFinite(promptTokens) ? promptTokens : 0,
+				completion_tokens: Number.isFinite(completionTokens) ? completionTokens : 0,
+				total_tokens: Number.isFinite(totalTokens) ? totalTokens : 0,
+			};
+		}
+	}
+	return undefined;
+}
+
+async function reportUsageToBarbot(args: {
+	authToken: string;
+	requestId: string;
+	usage?: DifyUsage | OpenAICompatUsage;
+	conversationId?: string;
+	taskId?: string;
+	provider?: string;
+	model?: string;
+}) {
+	const token = args.authToken || BARBOT_USAGE_TOKEN;
+	if (!token || !args.requestId) return;
+
+	const usage = args.usage as (DifyUsage & OpenAICompatUsage) | undefined;
+	const inputTokens = Math.max(0, Math.floor(usage?.prompt_tokens ?? usage?.input_tokens ?? 0));
+	const outputTokens = Math.max(0, Math.floor(usage?.completion_tokens ?? usage?.output_tokens ?? 0));
+	const totalTokens = Math.max(0, Math.floor(usage?.total_tokens ?? inputTokens + outputTokens));
+
+	try {
+		const response = await fetch(`${BARBOT_BASE_URL}/api/v1/usage/report`, {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${token}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				app_id: BARBOT_USAGE_APP_ID,
+				product: BARBOT_USAGE_PRODUCT,
+				type: "chat",
+				provider: args.provider || BARBOT_USAGE_PROVIDER,
+				model: args.model || BARBOT_USAGE_MODEL,
+				tokens: totalTokens,
+				input_tokens: inputTokens,
+				output_tokens: outputTokens,
+				request_id: args.requestId,
+				metadata: {
+					conversation_id: args.conversationId,
+					task_id: args.taskId,
+					source:
+						args.provider === OPENAI_COMPAT_PROVIDER ? "pi-agent-openai-compatible-bff" : "pi-agent-dify-bff",
+				},
+			}),
+		});
+		if (!response.ok) {
+			const text = await response.text();
+			console.warn(`Barbot usage report failed (${response.status}): ${text.slice(0, 240)}`);
+		}
+	} catch (error) {
+		console.warn("Barbot usage report failed:", error);
+	}
+}
+
+function responsesEndpoint() {
+	if (OPENAI_COMPAT_BASE_URL.endsWith("/v1")) {
+		return `${OPENAI_COMPAT_BASE_URL}/responses`;
+	}
+	return `${OPENAI_COMPAT_BASE_URL}/v1/responses`;
+}
+
+function normalizeOpenAIMessage(message: unknown) {
+	const item = message as Record<string, unknown>;
+	const role = item.role === "assistant" || item.role === "system" ? item.role : "user";
+	const rawContent = item.content;
+	let content = "";
+	if (typeof rawContent === "string") {
+		content = rawContent;
+	} else if (Array.isArray(rawContent)) {
+		content = rawContent
+			.map((part) => {
+				if (!part || typeof part !== "object") return "";
+				const value = part as Record<string, unknown>;
+				return typeof value.text === "string" ? value.text : "";
+			})
+			.filter(Boolean)
+			.join("\n");
+	}
+	return { role, content };
+}
+
+function parseOpenAICompatUsage(value: unknown): OpenAICompatUsage | undefined {
+	if (!value || typeof value !== "object") return undefined;
+	const usage = value as Record<string, unknown>;
+	const inputTokens = Number(usage.input_tokens ?? usage.prompt_tokens ?? 0);
+	const outputTokens = Number(usage.output_tokens ?? usage.completion_tokens ?? 0);
+	const totalTokens = Number(usage.total_tokens ?? inputTokens + outputTokens);
+	if (inputTokens > 0 || outputTokens > 0 || totalTokens > 0) {
+		return {
+			input_tokens: Number.isFinite(inputTokens) ? inputTokens : 0,
+			output_tokens: Number.isFinite(outputTokens) ? outputTokens : 0,
+			total_tokens: Number.isFinite(totalTokens) ? totalTokens : 0,
+		};
+	}
+	return undefined;
+}
+
+function extractOpenAICompatDelta(payload: Record<string, unknown>) {
+	const type = payload.type;
+	if (type === "response.output_text.delta" && typeof payload.delta === "string") {
+		return payload.delta;
+	}
+	if (type === "response.text.delta" && typeof payload.delta === "string") {
+		return payload.delta;
+	}
+	if (typeof payload.delta === "string") {
+		return payload.delta;
+	}
+	return "";
+}
+
+async function proxyOpenAICompatChat(req: http.IncomingMessage, res: http.ServerResponse) {
+	if (!OPENAI_COMPAT_API_KEY) {
+		sendJson(req, res, 500, { error: "OPENAI_API_KEY is not set" });
+		return;
+	}
+
+	const body = (await readJsonBody(req)) as Record<string, unknown>;
+	const model = typeof body.model === "string" && body.model.trim() ? body.model.trim() : OPENAI_COMPAT_MODELS[0];
+	if (!OPENAI_COMPAT_MODELS.includes(model)) {
+		sendJson(req, res, 400, { error: `model is not available: ${model}` });
+		return;
+	}
+
+	const messages = Array.isArray(body.messages)
+		? body.messages.map(normalizeOpenAIMessage).filter((m) => m.content)
+		: [];
+	if (messages.length === 0) {
+		sendJson(req, res, 400, { error: "messages are required" });
+		return;
+	}
+
+	const controller = new AbortController();
+	req.on("close", () => controller.abort());
+
+	let upstream: Response;
+	try {
+		upstream = await fetch(responsesEndpoint(), {
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${OPENAI_COMPAT_API_KEY}`,
+				"Content-Type": "application/json",
+			},
+			body: JSON.stringify({
+				model,
+				input: messages,
+				stream: true,
+				store: false,
+				reasoning: { effort: "xhigh" },
+			}),
+			signal: controller.signal,
+		});
+	} catch (error) {
+		sendJson(req, res, 502, { error: error instanceof Error ? error.message : "OpenAI-compatible request failed" });
+		return;
+	}
+
+	if (!upstream.ok || !upstream.body) {
+		const text = await upstream.text();
+		sendJson(req, res, upstream.status, { error: text || upstream.statusText });
+		return;
+	}
+
+	res.writeHead(200, {
+		"Content-Type": "text/event-stream; charset=utf-8",
+		"Cache-Control": "no-cache, no-transform",
+		Connection: "keep-alive",
+		...corsHeaders(req),
+	});
+
+	const reader = upstream.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = "";
+	let responseId = "";
+	let latestUsage: OpenAICompatUsage | undefined;
+	let sawText = false;
+	const barbotAuthToken = getBearerToken(req);
+
+	const writePayload = (payload: unknown) => {
+		res.write(`data: ${JSON.stringify(payload)}\n\n`);
+	};
+
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			const { events, remainder } = parseSseChunks(buffer);
+			buffer = remainder;
+			for (const rawEvent of events) {
+				const payload = parseSseEvent(rawEvent) as Record<string, unknown> | null;
+				if (!payload) continue;
+				if (typeof payload.response === "object" && payload.response) {
+					const response = payload.response as Record<string, unknown>;
+					responseId = (typeof response.id === "string" && response.id) || responseId;
+					latestUsage = parseOpenAICompatUsage(response.usage) || latestUsage;
+				}
+				responseId = (typeof payload.response_id === "string" && payload.response_id) || responseId;
+				latestUsage = parseOpenAICompatUsage(payload.usage) || latestUsage;
+				const delta = extractOpenAICompatDelta(payload);
+				if (delta) {
+					sawText = true;
+					writePayload({ event: "message", answer: delta });
+				}
+				if (payload.type === "response.failed" || payload.type === "error") {
+					writePayload({
+						event: "error",
+						message:
+							typeof payload.message === "string"
+								? payload.message
+								: "OpenAI-compatible stream returned an error.",
+						code: "openai_compat_stream_error",
+						status: 502,
+					});
+				}
+			}
+		}
+		if (buffer.trim()) {
+			const { events } = parseSseChunks(`${buffer}\n\n`);
+			for (const rawEvent of events) {
+				const payload = parseSseEvent(rawEvent) as Record<string, unknown> | null;
+				if (!payload) continue;
+				const delta = extractOpenAICompatDelta(payload);
+				if (delta) {
+					sawText = true;
+					writePayload({ event: "message", answer: delta });
+				}
+			}
+		}
+		await reportUsageToBarbot({
+			authToken: barbotAuthToken,
+			requestId: responseId || `${model}:${Date.now()}`,
+			usage: latestUsage,
+			provider: OPENAI_COMPAT_PROVIDER,
+			model,
+		});
+		writePayload({
+			event: "message_end",
+			message_id: responseId,
+			metadata: {
+				usage: latestUsage
+					? {
+							prompt_tokens: latestUsage.input_tokens,
+							completion_tokens: latestUsage.output_tokens,
+							total_tokens: latestUsage.total_tokens,
+						}
+					: undefined,
+			},
+		});
+		if (!sawText) {
+			writePayload({ event: "error", message: "Model returned an empty response.", code: "empty_response" });
+		}
+	} catch (error) {
+		if (!controller.signal.aborted) {
+			writePayload({
+				event: "error",
+				message: error instanceof Error ? error.message : "OpenAI-compatible stream failed",
+				status: 502,
+				code: "openai_compat_bff_error",
+			});
+		}
+	} finally {
+		res.end();
+	}
 }
 
 async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
@@ -228,8 +591,29 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 	let syntheticSent = false;
 	let conversationId: string | undefined;
 	let responseId: string | undefined;
+	let taskId: string | undefined;
+	let latestUsage: DifyUsage | undefined;
+	let usageReported = false;
 	let agentThoughtForwarded = 0;
 	const user = upstreamBody.user as string;
+	const barbotAuthToken = getBearerToken(req);
+
+	const reportUsageOnce = async (payload?: DifyEventPayload) => {
+		if (usageReported) return;
+		if (payload) {
+			latestUsage = extractDifyUsage(payload) || latestUsage;
+		}
+		const requestId = responseId || taskId || conversationId;
+		if (!requestId) return;
+		usageReported = true;
+		await reportUsageToBarbot({
+			authToken: barbotAuthToken,
+			requestId,
+			usage: latestUsage,
+			conversationId,
+			taskId,
+		});
+	};
 
 	const hintInterval = setInterval(() => {
 		if (sawForwardedMessage || syntheticSent) return;
@@ -275,10 +659,12 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 		if (payload.conversation_id && typeof payload.conversation_id === "string") {
 			conversationId = payload.conversation_id;
 		}
+		taskId = (typeof payload.task_id === "string" && payload.task_id) || taskId;
 		responseId =
 			(typeof payload.message_id === "string" && payload.message_id) ||
 			(typeof payload.id === "string" && payload.id) ||
 			responseId;
+		latestUsage = extractDifyUsage(payload) || latestUsage;
 
 		if (ev === "agent_thought") {
 			if (!FORWARD_AGENT_THOUGHT || agentThoughtForwarded >= MAX_AGENT_THOUGHT_EVENTS_PER_STREAM) {
@@ -411,6 +797,7 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 
 		if (ev === "message_end") {
 			clearInterval(hintInterval);
+			await reportUsageOnce(payload);
 			if (!sawForwardedMessage && conversationId) {
 				const fallback = await fetchMessagesFallback({
 					conversationId,
@@ -513,6 +900,7 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 				id: responseId,
 				metadata: {},
 			};
+			await reportUsageOnce(endPayload);
 			res.write(`data: ${JSON.stringify(endPayload)}\n\n`);
 			sawMessageEnd = true;
 		}
@@ -615,6 +1003,55 @@ const server = http.createServer((req, res) => {
 
 	if (req.method === "POST" && url.pathname === "/api/chat") {
 		void proxySseChat(req, res);
+		return;
+	}
+
+	if (req.method === "POST" && url.pathname === "/api/llm/chat") {
+		void proxyOpenAICompatChat(req, res);
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/session") {
+		void proxyBarbotJson(req, res, "/api/auth/session", { cache: "no-store" });
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/token") {
+		void proxyBarbotJson(req, res, `/api/extension/token?aud=${encodeURIComponent(BARBOT_AUDIENCE)}`, {
+			cache: "no-store",
+		});
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/user-info") {
+		const authorization = req.headers.authorization;
+		void proxyBarbotJson(req, res, "/api/extension/user-info", {
+			cache: "no-store",
+			headers: authorization ? { Authorization: authorization } : {},
+		});
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/entitlement") {
+		const authorization = req.headers.authorization;
+		void proxyBarbotJson(req, res, "/api/extension/entitlement?product=pi-web-ui", {
+			cache: "no-store",
+			headers: authorization ? { Authorization: authorization } : {},
+		});
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/login") {
+		redirectToBarbotAuthorize(req, res, url);
+		return;
+	}
+
+	if (req.method === "GET" && url.pathname === "/api/barbot/dashboard") {
+		res.writeHead(302, {
+			Location: `${BARBOT_BASE_URL}/zh/settings/billing`,
+			...corsHeaders(req),
+		});
+		res.end();
 		return;
 	}
 

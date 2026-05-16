@@ -2,6 +2,7 @@
 export * from "./agent.js";
 // Loop functions
 export * from "./agent-loop.js";
+export * from "./barbot-platform.js";
 export * from "./harness/agent-harness.js";
 export {
 	collectEntriesForBranchSummary,

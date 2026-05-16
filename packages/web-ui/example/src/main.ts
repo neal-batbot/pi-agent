@@ -1,6 +1,6 @@
 import "@mariozechner/mini-lit/dist/ThemeToggle.js";
 import "@mariozechner/mini-lit/dist/MarkdownBlock.js";
-import type { TextContent } from "@earendil-works/pi-ai";
+import type { Model, TextContent } from "@earendil-works/pi-ai";
 import {
 	type AgentState,
 	AppStorage,
@@ -19,7 +19,21 @@ import {
 	setAppStorage,
 } from "@earendil-works/pi-web-ui";
 import { html, render } from "lit";
-import { Bell, History, Plus, Settings } from "lucide";
+import {
+	Bell,
+	Check,
+	ChevronDown,
+	Cpu,
+	ExternalLink,
+	History,
+	LogIn,
+	LogOut,
+	Plus,
+	RefreshCw,
+	Settings,
+	ShieldCheck,
+	User,
+} from "lucide";
 import { Agent } from "../../../agent/dist/agent.js";
 import type { AgentMessage } from "../../../agent/dist/types.js";
 import type { SessionMetadata } from "../../src/storage/types.js";
@@ -27,11 +41,20 @@ import "./app.css";
 import { icon } from "@mariozechner/mini-lit";
 import { Button } from "@mariozechner/mini-lit/dist/Button.js";
 import { Input } from "@mariozechner/mini-lit/dist/Input.js";
+import {
+	type BarbotAuthState,
+	clearBarbotLogin,
+	consumeBarbotAuthCallback,
+	getCachedBarbotAuthState,
+	loadBarbotAuthState,
+	openBarbotDashboard,
+	redirectToBarbotLogin,
+} from "./barbot-auth.js";
 import { createSystemNotification, customConvertToLlm, registerCustomMessageRenderers } from "./custom-messages.js";
 import {
-	createDifyStreamFn,
+	AVAILABLE_MODELS,
+	createHybridStreamFn,
 	DIFY_MODEL,
-	DIFY_PROVIDER,
 	getDifyUserId,
 	getStoredDifyConversationId,
 	setStoredDifyConversationId,
@@ -80,6 +103,9 @@ let chatPanel: ChatPanel;
 let agentUnsubscribe: (() => void) | undefined;
 let currentDifyConversationId: string | undefined;
 let recentSessions: SessionMetadata[] = [];
+let barbotAuth: BarbotAuthState = { status: "loading" };
+let isAccountMenuOpen = false;
+let isModelMenuOpen = false;
 const difyUserId = getDifyUserId();
 
 const generateTitle = (messages: AgentMessage[]): string => {
@@ -221,7 +247,7 @@ const createAgent = async (initialState?: Partial<AgentState>) => {
 		},
 		// Custom transformer: convert custom messages to LLM-compatible format
 		convertToLlm: customConvertToLlm,
-		streamFn: createDifyStreamFn({
+		streamFn: createHybridStreamFn({
 			getConversationId: () => currentDifyConversationId,
 			setConversationId: (conversationId) => {
 				currentDifyConversationId = conversationId;
@@ -230,6 +256,7 @@ const createAgent = async (initialState?: Partial<AgentState>) => {
 				}
 			},
 			getUserId: () => difyUserId,
+			getAuthToken: () => (barbotAuth.status === "authenticated" ? barbotAuth.token : undefined),
 		}),
 	});
 
@@ -257,8 +284,8 @@ const createAgent = async (initialState?: Partial<AgentState>) => {
 	});
 
 	await chatPanel.setAgent(agent, {
-		// Dify key lives in the local BFF (.env); skip browser ProviderKeys gate.
-		onApiKeyRequired: async (provider) => provider === DIFY_PROVIDER,
+		// Provider keys live in the local BFF (.env); skip browser ProviderKeys gate for server-backed models.
+		onApiKeyRequired: async (provider) => AVAILABLE_MODELS.some((model) => model.provider === provider),
 		toolsFactory: (_agent, _agentInterface, _artifactsPanel, runtimeProvidersFactory) => {
 			// Create javascript_repl tool with access to attachments + artifacts
 			const replTool = createJavaScriptReplTool();
@@ -289,7 +316,10 @@ const loadSession = async (sessionId: string): Promise<boolean> => {
 	currentTitle = metadata?.title || "";
 
 	await createAgent({
-		model: DIFY_MODEL,
+		model:
+			AVAILABLE_MODELS.find(
+				(model) => model.id === sessionData.model?.id && model.provider === sessionData.model?.provider,
+			) || DIFY_MODEL,
 		thinkingLevel: sessionData.thinkingLevel,
 		messages: sessionData.messages,
 		tools: [],
@@ -320,6 +350,182 @@ const openSessionList = () => {
 			}
 		},
 	);
+};
+
+const refreshBarbotAuth = async () => {
+	const cached = getCachedBarbotAuthState();
+	barbotAuth = cached || { status: "loading" };
+	renderApp();
+	barbotAuth = await loadBarbotAuthState();
+	renderApp();
+};
+
+const signOutBarbot = () => {
+	clearBarbotLogin();
+	barbotAuth = { status: "anonymous" };
+	isAccountMenuOpen = false;
+	renderApp();
+};
+
+const switchBarbotAccount = () => {
+	clearBarbotLogin();
+	isAccountMenuOpen = false;
+	redirectToBarbotLogin();
+};
+
+const getBarbotAccountLabel = () => {
+	if (barbotAuth.status !== "authenticated") return "";
+	const user = barbotAuth.user;
+	return user.name || user.email || user.label || "Barbot account";
+};
+
+const getPlanLabel = () => {
+	if (barbotAuth.status !== "authenticated") return "";
+	const plan = barbotAuth.entitlement?.plan;
+	return plan ? `${plan} plan` : "Account connected";
+};
+
+const getCurrentModel = () => agent?.state.model || DIFY_MODEL;
+
+const selectModel = async (model: Model<any>) => {
+	if (!agent) return;
+	agent.state.model = model;
+	isModelMenuOpen = false;
+	if (currentSessionId) {
+		await saveSession();
+	}
+	renderApp();
+};
+
+const renderModelSelector = () => {
+	const currentModel = getCurrentModel();
+	return html`<div class="example-model-selector">
+		<button
+			class="example-model-button"
+			title="Select model"
+			@click=${() => {
+				isModelMenuOpen = !isModelMenuOpen;
+				isAccountMenuOpen = false;
+				renderApp();
+			}}
+		>
+			<span class="example-model-icon">${icon(Cpu, "sm")}</span>
+			<span class="example-model-copy">
+				<span class="example-model-name">${currentModel.name || currentModel.id}</span>
+				<span class="example-model-provider">${currentModel.provider}</span>
+			</span>
+			<span class="example-model-chevron">${icon(ChevronDown, "sm")}</span>
+		</button>
+		${
+			isModelMenuOpen
+				? html`<div class="example-model-menu">
+					<div class="example-model-menu-header">
+						<div class="example-model-menu-title">Select model</div>
+						<div class="example-model-menu-subtitle">Only available models are shown</div>
+					</div>
+					${AVAILABLE_MODELS.map(
+						(model) => html`<button
+							class="example-model-option ${model.id === currentModel.id ? "is-active" : ""}"
+							@click=${() => selectModel(model)}
+						>
+							<span class="example-model-option-main">
+								<span class="example-model-option-name">${model.name || model.id}</span>
+								<span class="example-model-option-meta">${model.provider} · ${model.contextWindow.toLocaleString()} context</span>
+							</span>
+							${model.id === currentModel.id ? html`<span>${icon(Check, "sm")}</span>` : ""}
+						</button>`,
+					)}
+				</div>`
+				: ""
+		}
+	</div>`;
+};
+
+const renderBarbotAccount = () => {
+	if (barbotAuth.status === "loading") {
+		return html`<button class="example-account-pill" disabled>
+			<span class="example-action-icon">${icon(RefreshCw, "sm")}</span>
+			<span class="sidebar-label">Checking...</span>
+		</button>`;
+	}
+
+	if (barbotAuth.status === "authenticated") {
+		const label = getBarbotAccountLabel();
+		const entitlement = barbotAuth.entitlement;
+		return html`<div class="example-account-wrap">
+			<button
+				class="example-account-pill is-authenticated"
+				title=${label}
+				@click=${() => {
+					isAccountMenuOpen = !isAccountMenuOpen;
+					renderApp();
+				}}
+			>
+				<span class="example-action-icon">${icon(User, "sm")}</span>
+				<span class="example-account-copy sidebar-label">
+					<span class="example-account-name">${label}</span>
+					<span class="example-account-plan">${getPlanLabel()}</span>
+				</span>
+			</button>
+			${
+				isAccountMenuOpen
+					? html`<div class="example-account-menu">
+						<div class="example-account-menu-header">
+							<div class="example-account-menu-title">${label}</div>
+							<div class="example-account-menu-subtitle">${barbotAuth.user.email || barbotAuth.user.id}</div>
+						</div>
+						<div class="example-account-status">
+							<span class="example-action-icon">${icon(ShieldCheck, "sm")}</span>
+							<span>${entitlement?.plan ? `${entitlement.plan} plan` : "Connected to Barbot"}</span>
+						</div>
+						${
+							typeof entitlement?.remainingTokens === "number"
+								? html`<div class="example-account-metric">
+									<span>Tokens left</span>
+									<strong>${entitlement.remainingTokens.toLocaleString()}</strong>
+								</div>`
+								: ""
+						}
+						${
+							typeof entitlement?.remainingCredits === "number"
+								? html`<div class="example-account-metric">
+									<span>Credits</span>
+									<strong>${entitlement.remainingCredits.toLocaleString()}</strong>
+								</div>`
+								: ""
+						}
+						<div class="example-account-actions">
+							<button @click=${refreshBarbotAuth}>
+								<span>${icon(RefreshCw, "sm")}</span>
+								Refresh
+							</button>
+							<button @click=${openBarbotDashboard}>
+								<span>${icon(ExternalLink, "sm")}</span>
+								Barbot Dashboard
+							</button>
+							<button @click=${switchBarbotAccount}>
+								<span>${icon(LogIn, "sm")}</span>
+								Switch account
+							</button>
+							<button class="is-danger" @click=${signOutBarbot}>
+								<span>${icon(LogOut, "sm")}</span>
+								Sign out
+							</button>
+						</div>
+					</div>`
+					: ""
+			}
+		</div>`;
+	}
+
+	const title = barbotAuth.status === "error" ? barbotAuth.message : "Sign in with Barbot";
+	return html`<button class="example-account-pill is-action" title=${title} @click=${redirectToBarbotLogin}>
+		<span class="example-action-icon">${icon(LogIn, "sm")}</span>
+		<span class="example-account-copy sidebar-label">
+			<span class="example-account-name">${barbotAuth.status === "error" ? "Reconnect" : "Sign in"}</span>
+			<span class="example-account-plan">Barbot account</span>
+		</span>
+	</button>`;
 };
 
 // ============================================================================
@@ -382,9 +588,7 @@ const renderApp = () => {
 						<span class="sidebar-label">Theme</span>
 						<theme-toggle></theme-toggle>
 					</div>
-					<div class="example-account-pill">
-						<span class="sidebar-label">Jonathan</span>
-					</div>
+					${renderBarbotAccount()}
 				</div>
 			</aside>
 
@@ -443,6 +647,7 @@ const renderApp = () => {
 							: html`<span class="example-title-label">mcuAgent_v2 - Dify</span>`
 					}
 					<div class="example-topbar-actions">
+						${renderModelSelector()}
 						${Button({
 							variant: "ghost",
 							size: "sm",
@@ -494,6 +699,11 @@ async function initApp() {
 	const app = document.getElementById("app");
 	if (!app) throw new Error("App container not found");
 
+	const callbackRedirect = consumeBarbotAuthCallback();
+	if (callbackRedirect) {
+		window.history.replaceState({}, "", callbackRedirect);
+	}
+
 	// Show loading
 	render(
 		html`
@@ -513,6 +723,7 @@ async function initApp() {
 	// Create ChatPanel
 	chatPanel = new ChatPanel();
 	await refreshRecentSessions();
+	void refreshBarbotAuth();
 
 	// Check for session in URL
 	const urlParams = new URLSearchParams(window.location.search);

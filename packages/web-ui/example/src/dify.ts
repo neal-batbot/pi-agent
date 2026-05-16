@@ -8,6 +8,8 @@ import { narrativeRunningLine } from "./dify-process-copy.js";
 export const DIFY_BASE_URL = "http://156.224.28.114/v1";
 export const DIFY_PROVIDER = "dify";
 export const DIFY_API = "dify-chatflow";
+export const DRAGONCODE_PROVIDER = "test_dragoncode";
+export const DRAGONCODE_API = "openai-responses";
 const DIFY_USER_STORAGE_KEY = "pi-web-ui-example:dify-user-id";
 const DIFY_CONVERSATION_STORAGE_PREFIX = "pi-web-ui-example:dify-conversation:";
 
@@ -89,6 +91,33 @@ export const DIFY_MODEL: Model<any> = {
 	maxTokens: 8192,
 };
 
+export const DIFY_MODELS: Model<any>[] = [DIFY_MODEL];
+
+export const DRAGONCODE_GPT55_MODEL: Model<any> = {
+	id: "gpt-5.5",
+	name: "gpt-5.5",
+	api: DRAGONCODE_API,
+	provider: DRAGONCODE_PROVIDER,
+	baseUrl: "https://dragoncode.codes",
+	reasoning: true,
+	thinkingLevelMap: { xhigh: "xhigh" },
+	input: ["text"],
+	cost: {
+		input: 5,
+		output: 30,
+		cacheRead: 0.5,
+		cacheWrite: 0,
+	},
+	contextWindow: 1000000,
+	maxTokens: 128000,
+	compat: {
+		sendSessionIdHeader: true,
+		supportsLongCacheRetention: true,
+	},
+};
+
+export const AVAILABLE_MODELS: Model<any>[] = [DIFY_MODEL, DRAGONCODE_GPT55_MODEL];
+
 export function getDifyUserId(): string {
 	const existing = window.localStorage.getItem(DIFY_USER_STORAGE_KEY);
 	if (existing) return existing;
@@ -129,6 +158,60 @@ function extractLatestUserQuery(context: Context): string {
 	}
 
 	return "";
+}
+
+function textFromMessageContent(message: Context["messages"][number]): string {
+	if (typeof message.content === "string") {
+		return message.content;
+	}
+	if (Array.isArray(message.content)) {
+		return message.content
+			.filter((item) => item.type === "text")
+			.map((item) => item.text)
+			.join("\n")
+			.trim();
+	}
+	return "";
+}
+
+function toOpenAICompatMessages(context: Context) {
+	const messages: Array<{ role: "system" | "user" | "assistant"; content: string }> = [];
+	if (context.systemPrompt?.trim()) {
+		messages.push({ role: "system", content: context.systemPrompt.trim() });
+	}
+	for (const message of context.messages) {
+		if (message.role !== "user" && message.role !== "assistant") continue;
+		const content = textFromMessageContent(message);
+		if (!content) continue;
+		messages.push({ role: message.role, content });
+	}
+	return messages;
+}
+
+function parseSsePayloads(buffer: string) {
+	const parts = buffer.split("\n\n");
+	const payloads = parts
+		.slice(0, -1)
+		.map((part) =>
+			part
+				.split("\n")
+				.filter((line) => line.startsWith("data:"))
+				.map((line) => line.slice(5).trim())
+				.join("\n"),
+		)
+		.filter(Boolean)
+		.map((data) => {
+			try {
+				return JSON.parse(data) as DifyEventPayload;
+			} catch {
+				return null;
+			}
+		})
+		.filter((payload): payload is DifyEventPayload => Boolean(payload));
+	return {
+		payloads,
+		remainder: parts[parts.length - 1] || "",
+	};
 }
 
 function toNumber(value: string | number | undefined): number {
@@ -330,6 +413,7 @@ export function createDifyStreamFn(config?: {
 	getConversationId?: () => string | undefined;
 	setConversationId?: (conversationId: string) => void;
 	getUserId?: () => string;
+	getAuthToken?: () => string | undefined;
 }) {
 	const baseUrl = (config?.baseUrl ?? getDifyBffBaseUrl()).replace(/\/+$/, "");
 
@@ -364,10 +448,12 @@ export function createDifyStreamFn(config?: {
 			options?.signal?.addEventListener("abort", abortHandler, { once: true });
 
 			try {
+				const authToken = config?.getAuthToken?.();
 				const response = await fetch(`${baseUrl}/chat`, {
 					method: "POST",
 					headers: {
 						"Content-Type": "application/json",
+						...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
 					},
 					body: JSON.stringify({
 						inputs: {},
@@ -707,5 +793,187 @@ export function createDifyStreamFn(config?: {
 		})();
 
 		return stream;
+	};
+}
+
+function createOpenAICompatStreamFn(config?: { getAuthToken?: () => string | undefined }) {
+	return (model: Model<any>, context: Context, options?: SimpleStreamOptions) => {
+		const stream = createAssistantMessageEventStream();
+
+		void (async () => {
+			const partial = createPartialMessage(model);
+			stream.push({ type: "start", partial });
+
+			let textContentIdx = -1;
+			let textStarted = false;
+			let usage: Usage = { ...EMPTY_USAGE, cost: { ...EMPTY_USAGE.cost } };
+			let responseId: string | undefined;
+
+			const startText = () => {
+				if (textStarted) return;
+				textContentIdx = partial.content.length;
+				partial.content.push({ type: "text", text: "" });
+				textStarted = true;
+				stream.push({ type: "text_start", contentIndex: textContentIdx, partial });
+			};
+
+			const appendText = (delta: string) => {
+				if (!delta) return;
+				startText();
+				const block = partial.content[textContentIdx];
+				if (block?.type === "text") {
+					block.text += delta;
+				}
+				stream.push({ type: "text_delta", contentIndex: textContentIdx, delta, partial });
+			};
+
+			const abortController = new AbortController();
+			const abortHandler = () => abortController.abort();
+			options?.signal?.addEventListener("abort", abortHandler);
+
+			try {
+				const authToken = config?.getAuthToken?.();
+				const response = await fetch(`${getDifyBffBaseUrl()}/llm/chat`, {
+					method: "POST",
+					headers: {
+						"Content-Type": "application/json",
+						...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+					},
+					body: JSON.stringify({
+						model: model.id,
+						provider: model.provider,
+						messages: toOpenAICompatMessages(context),
+					}),
+					signal: abortController.signal,
+				});
+
+				if (!response.ok || !response.body) {
+					let message = `Model BFF request failed (${response.status})`;
+					try {
+						const payload = (await response.json()) as { error?: string };
+						message = payload.error || message;
+					} catch {
+						// Keep fallback.
+					}
+					stream.push({
+						type: "error",
+						reason: "error",
+						error: createErrorMessage(model, message, "error"),
+					});
+					return;
+				}
+
+				const reader = response.body.getReader();
+				const decoder = new TextDecoder();
+				let buffer = "";
+				let messageEnded = false;
+
+				while (true) {
+					const { value, done } = await reader.read();
+					if (done) break;
+					buffer += decoder.decode(value, { stream: true });
+					const { payloads, remainder } = parseSsePayloads(buffer);
+					buffer = remainder;
+
+					for (const payload of payloads) {
+						if (payload.event === "message") {
+							appendText(typeof payload.answer === "string" ? payload.answer : "");
+						} else if (payload.event === "message_end") {
+							responseId =
+								(typeof payload.message_id === "string" && payload.message_id) ||
+								(typeof payload.id === "string" && payload.id) ||
+								responseId;
+							usage = toUsage(payload.metadata?.usage || payload.usage);
+							messageEnded = true;
+							break;
+						} else if (payload.event === "error") {
+							stream.push({
+								type: "error",
+								reason: "error",
+								error: createErrorMessage(
+									model,
+									typeof payload.message === "string" ? payload.message : "Model stream returned an error.",
+									"error",
+								),
+							});
+							return;
+						}
+					}
+
+					if (messageEnded) {
+						await reader.cancel();
+						break;
+					}
+				}
+
+				if (textStarted && textContentIdx >= 0) {
+					const block = partial.content[textContentIdx];
+					stream.push({
+						type: "text_end",
+						contentIndex: textContentIdx,
+						content: block?.type === "text" ? block.text : "",
+						partial,
+					});
+				}
+
+				if (!textStarted) {
+					stream.push({
+						type: "error",
+						reason: "error",
+						error: createErrorMessage(model, "Model returned an empty response.", "error"),
+					});
+					return;
+				}
+
+				stream.push({
+					type: "done",
+					reason: "stop",
+					message: {
+						...partial,
+						responseId,
+						usage,
+						stopReason: "stop",
+						timestamp: Date.now(),
+					},
+				});
+			} catch (error) {
+				const aborted = options?.signal?.aborted;
+				stream.push({
+					type: "error",
+					reason: aborted ? "aborted" : "error",
+					error: createErrorMessage(
+						model,
+						error instanceof Error
+							? error.message
+							: aborted
+								? "Model request was aborted."
+								: "Model request failed.",
+						aborted ? "aborted" : "error",
+					),
+				});
+			} finally {
+				options?.signal?.removeEventListener("abort", abortHandler);
+			}
+		})();
+
+		return stream;
+	};
+}
+
+export function createHybridStreamFn(config?: {
+	baseUrl?: string;
+	getConversationId?: () => string | undefined;
+	setConversationId?: (conversationId: string) => void;
+	getUserId?: () => string;
+	getAuthToken?: () => string | undefined;
+}) {
+	const difyStream = createDifyStreamFn(config);
+	const openAICompatStream = createOpenAICompatStreamFn({ getAuthToken: config?.getAuthToken });
+
+	return (model: Model<any>, context: Context, options?: SimpleStreamOptions) => {
+		if (model.provider === DIFY_PROVIDER) {
+			return difyStream(model, context, options);
+		}
+		return openAICompatStream(model, context, options);
 	};
 }
