@@ -22,3 +22,24 @@ Local-first agent trace collector that imports Codex local data and wraps third-
 - `TRACE_COLLECTOR_DATABASE_URL`
   - Postgres connection string.
   - Default: `postgres://postgres:postgres@localhost:5432/agent_trace`
+- `TRACE_COLLECTOR_SUPABASE_DATABASE_URL`
+  - Supabase/Postgres connection string for `trace-collector supabase *`.
+  - Kept separate from `TRACE_COLLECTOR_DATABASE_URL` so local collector commands cannot accidentally write to the training database.
+
+## Supabase / Training Schema
+
+- `sql/schema.sql`
+  - Local trace-collector schema used by the current CLI.
+- `sql/supabase-agent-trace.sql`
+  - Reusable Supabase/Postgres schema for complete agent session storage and downstream training datasets.
+  - Mirrored in `craft-agents-oss/packages/agent-trace-schema`.
+  - See `docs/supabase-agent-trace-schema.md` for the storage model and size/security guidance.
+
+Supabase commands:
+
+- `trace-collector supabase init`
+  - Apply the idempotent `agent_trace` schema.
+- `trace-collector supabase sync codex [--since YYYY-MM-DD]`
+  - Import Codex JSONL and local Codex SQLite events into `agent_trace.sessions`, `turns`, `events`, `messages`, and `tool_calls`.
+- `trace-collector supabase inspect sessions|events|training [--limit N]`
+  - Inspect synced Supabase rows.

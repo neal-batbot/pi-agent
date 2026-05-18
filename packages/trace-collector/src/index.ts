@@ -4,6 +4,8 @@ import { importCodex } from "./import-codex.js";
 import { exportData, inspectData } from "./inspect-export.js";
 import { normalizeThreads } from "./normalize.js";
 import { runWrappedAgent } from "./run-agent.js";
+import { createSupabasePool, initSupabaseSchema, inspectSupabaseData } from "./supabase-db.js";
+import { syncCodexToSupabase } from "./supabase-sync.js";
 import { parseDateArg } from "./utils.js";
 
 function usage(): never {
@@ -14,6 +16,9 @@ function usage(): never {
   normalize [--thread <id>] [--all]
   inspect threads|steps|memories|events|outcomes|toolcalls|memoryaccesses [--thread <id>] [--limit N]
   export trace|steps|memory|html|bundle [--thread <id>] [--output <path>]
+  supabase init
+  supabase sync codex --since YYYY-MM-DD
+  supabase inspect sessions|events|training [--limit N]
 `);
 	process.exit(1);
 }
@@ -104,6 +109,35 @@ async function main(): Promise<void> {
 			const threadId = getFlag(args, "--thread");
 			await exportData(pool, target, output, threadId);
 			return;
+		}
+
+		if (cmd === "supabase") {
+			const supabasePool = createSupabasePool();
+			try {
+				if (args[1] === "init") {
+					await initSupabaseSchema(supabasePool);
+					process.stdout.write("Supabase schema initialized.\n");
+					return;
+				}
+
+				if (args[1] === "sync" && args[2] === "codex") {
+					const since = getFlag(args, "--since");
+					const summary = await syncCodexToSupabase(supabasePool, since ? parseDateArg(since) : undefined);
+					process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+					return;
+				}
+
+				if (args[1] === "inspect") {
+					const target = args[2] as "sessions" | "events" | "training" | undefined;
+					if (!target) throw new Error("supabase inspect target is required");
+					const limitRaw = getFlag(args, "--limit");
+					const limit = limitRaw ? Number.parseInt(limitRaw, 10) : 20;
+					await inspectSupabaseData(supabasePool, target, Number.isFinite(limit) ? limit : 20);
+					return;
+				}
+			} finally {
+				await supabasePool.end();
+			}
 		}
 
 		usage();
