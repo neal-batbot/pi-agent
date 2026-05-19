@@ -10,6 +10,8 @@ import { URL } from "node:url";
 const PORT = Number(process.env.PORT || 3001);
 const DIFY_BASE_URL = (process.env.DIFY_BASE_URL || "http://156.224.28.114/v1").replace(/\/+$/, "");
 const DIFY_API_KEY = process.env.DIFY_API_KEY || "";
+const DIFY_DEFAULT_MODEL = process.env.DIFY_DEFAULT_MODEL || "mcuAgent_v2";
+const DIFY_DEFAULT_MODE = process.env.DIFY_DEFAULT_MODE || "chat";
 const BARBOT_BASE_URL = (process.env.BARBOT_BASE_URL || "http://localhost:3000").replace(/\/+$/, "");
 const BARBOT_AUDIENCE = process.env.BARBOT_WEB_AUDIENCE || "vector-web-ui";
 const BARBOT_USAGE_TOKEN = process.env.BARBOT_USAGE_TOKEN || process.env.BARBOT_API_KEY || "";
@@ -30,6 +32,125 @@ const OPENAI_COMPAT_MODELS = (process.env.NEXTOPENAI_MODELS || process.env.OPENA
 	.filter(Boolean);
 
 const DROP_EVENTS = new Set(["ping", "agent_log", "tts_message", "tts_message_end"]);
+
+function normalizeEnvKey(value: string) {
+	return value.replace(/[^a-zA-Z0-9]/g, "_").toUpperCase();
+}
+
+function parseDifyApiKeyMap(): Record<string, string> {
+	const raw = process.env.DIFY_API_KEYS_JSON || process.env.DIFY_MODEL_API_KEYS || "";
+	if (!raw.trim()) return {};
+
+	if (raw.trim().startsWith("{")) {
+		try {
+			const parsed = JSON.parse(raw) as Record<string, unknown>;
+			return Object.fromEntries(
+				Object.entries(parsed)
+					.map(([model, key]) => [model.trim(), typeof key === "string" ? key.trim() : ""])
+					.filter(([model, key]) => model && key),
+			);
+		} catch (error) {
+			console.warn("Failed to parse DIFY_API_KEYS_JSON:", error);
+			return {};
+		}
+	}
+
+	return Object.fromEntries(
+		raw
+			.split(",")
+			.map((entry) => entry.trim())
+			.filter(Boolean)
+			.map((entry) => {
+				const separator = entry.indexOf(":");
+				if (separator === -1) return ["", ""];
+				return [entry.slice(0, separator).trim(), entry.slice(separator + 1).trim()];
+			})
+			.filter(([model, key]) => model && key),
+	);
+}
+
+const DIFY_API_KEYS_BY_MODEL = parseDifyApiKeyMap();
+
+function resolveDifyModelId(value: unknown) {
+	return typeof value === "string" && value.trim() ? value.trim() : DIFY_DEFAULT_MODEL;
+}
+
+function resolveDifyApiMode(modelId?: string) {
+	const model = resolveDifyModelId(modelId);
+	const mode =
+		process.env[`DIFY_API_MODE_${normalizeEnvKey(model)}`] || (model === DIFY_DEFAULT_MODEL ? DIFY_DEFAULT_MODE : "");
+	return mode === "workflow" ? "workflow" : "chat";
+}
+
+function resolveDifyApiKey(modelId?: string) {
+	const model = resolveDifyModelId(modelId);
+	return (
+		DIFY_API_KEYS_BY_MODEL[model] ||
+		process.env[`DIFY_API_KEY_${normalizeEnvKey(model)}`] ||
+		(model === DIFY_DEFAULT_MODEL ? DIFY_API_KEY : "") ||
+		DIFY_API_KEY
+	);
+}
+
+function extractWorkflowOutputText(payload: DifyEventPayload): string {
+	const data = payload.data as Record<string, unknown> | undefined;
+	const outputs = data?.outputs;
+	if (typeof outputs === "string") return outputs.trim();
+	if (!outputs || typeof outputs !== "object") return "";
+
+	const outputMap = outputs as Record<string, unknown>;
+	for (const key of ["answer", "output", "text", "result", "response", "content"]) {
+		const value = outputMap[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+		if (Array.isArray(value) && value.length > 0) return formatWorkflowArrayOutput(value);
+	}
+
+	try {
+		return JSON.stringify(outputMap, null, 2);
+	} catch {
+		return "";
+	}
+}
+
+function formatWorkflowArrayOutput(value: unknown[]) {
+	const lines = value
+		.map((item, index) => {
+			if (typeof item === "string") return item.trim();
+			if (!item || typeof item !== "object") return "";
+			const data = item as Record<string, unknown>;
+			const content =
+				typeof data.content === "string"
+					? data.content
+					: typeof data.text === "string"
+						? data.text
+						: typeof data.segment === "string"
+							? data.segment
+							: "";
+			const title =
+				typeof data.title === "string"
+					? data.title
+					: typeof data.document_name === "string"
+						? data.document_name
+						: typeof data.dataset_name === "string"
+							? data.dataset_name
+							: `Result ${index + 1}`;
+			const score = typeof data.score === "number" ? ` (${data.score.toFixed(3)})` : "";
+			return content
+				? `### ${title}${score}\n\n${content}`
+				: `### ${title}${score}\n\n${JSON.stringify(data, null, 2)}`;
+		})
+		.filter(Boolean);
+	return lines.join("\n\n---\n\n").trim();
+}
+
+function extractPartNumberFromQuery(query: string) {
+	const patterns = [/\b[A-Z]{1,6}\d{2,}[A-Z0-9_-]*\b/i, /\b\d{2,}[A-Z][A-Z0-9_-]*\b/i];
+	for (const pattern of patterns) {
+		const match = query.match(pattern);
+		if (match?.[0]) return match[0];
+	}
+	return "";
+}
 
 /** Set `DIFY_FORWARD_AGENT_THOUGHT=0` or `false` to disable agent_thought forwarding. */
 const FORWARD_AGENT_THOUGHT =
@@ -492,6 +613,7 @@ async function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 async function fetchMessagesFallback(args: {
 	conversationId: string;
 	user: string;
+	apiKey: string;
 	responseId?: string;
 }): Promise<string | undefined> {
 	try {
@@ -502,7 +624,7 @@ async function fetchMessagesFallback(args: {
 
 		const response = await fetch(url.toString(), {
 			headers: {
-				Authorization: `Bearer ${DIFY_API_KEY}`,
+				Authorization: `Bearer ${args.apiKey}`,
 			},
 		});
 
@@ -521,32 +643,55 @@ async function fetchMessagesFallback(args: {
 }
 
 async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse) {
-	if (!DIFY_API_KEY) {
+	const bodyUnknown = await readJsonBody(req);
+	const body = bodyUnknown as Record<string, unknown>;
+	const modelId = resolveDifyModelId(body.model);
+	const difyApiKey = resolveDifyApiKey(modelId);
+	const difyApiMode = resolveDifyApiMode(modelId);
+	if (!difyApiKey) {
 		sendJson(req, res, 500, {
-			error: "DIFY_API_KEY is not set",
+			error: `Dify API key is not set for model: ${modelId}`,
 		});
 		return;
 	}
 
-	const bodyUnknown = await readJsonBody(req);
-	const body = bodyUnknown as Record<string, unknown>;
-	const upstreamBody = {
-		inputs: body.inputs ?? {},
-		query: body.query,
-		response_mode: "streaming",
-		conversation_id: body.conversation_id ?? "",
-		user: body.user,
-		files: body.files,
-		auto_generate_name: body.auto_generate_name ?? true,
-		workflow_id: body.workflow_id,
-		trace_id: body.trace_id,
-	};
+	const query = typeof body.query === "string" ? body.query : "";
+	const user = typeof body.user === "string" ? body.user : "";
+	const inputSource = body.inputs && typeof body.inputs === "object" ? (body.inputs as Record<string, unknown>) : {};
+	const rawPartNumber = inputSource.part_number ?? body.part_number;
+	const partNumber =
+		typeof rawPartNumber === "string" && rawPartNumber.trim()
+			? rawPartNumber.trim()
+			: extractPartNumberFromQuery(query);
+	const upstreamBody =
+		difyApiMode === "workflow"
+			? {
+					inputs: {
+						...inputSource,
+						query,
+						part_number: partNumber,
+					},
+					response_mode: "streaming",
+					user,
+					files: body.files,
+				}
+			: {
+					inputs: inputSource,
+					query,
+					response_mode: "streaming",
+					conversation_id: body.conversation_id ?? "",
+					user,
+					files: body.files,
+					auto_generate_name: body.auto_generate_name ?? true,
+					workflow_id: body.workflow_id,
+					trace_id: body.trace_id,
+				};
 
-	if (typeof upstreamBody.query !== "string" || !upstreamBody.query.trim()) {
+	if (!query.trim()) {
 		sendJson(req, res, 400, { error: "query is required" });
 		return;
 	}
-	if (typeof upstreamBody.user !== "string" || !upstreamBody.user.trim()) {
+	if (!user.trim()) {
 		sendJson(req, res, 400, { error: "user is required" });
 		return;
 	}
@@ -556,10 +701,11 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 
 	let upstream: Response;
 	try {
-		upstream = await fetch(`${DIFY_BASE_URL}/chat-messages`, {
+		const endpoint = difyApiMode === "workflow" ? `${DIFY_BASE_URL}/workflows/run` : `${DIFY_BASE_URL}/chat-messages`;
+		upstream = await fetch(endpoint, {
 			method: "POST",
 			headers: {
-				Authorization: `Bearer ${DIFY_API_KEY}`,
+				Authorization: `Bearer ${difyApiKey}`,
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify(upstreamBody),
@@ -595,7 +741,6 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 	let latestUsage: DifyUsage | undefined;
 	let usageReported = false;
 	let agentThoughtForwarded = 0;
-	const user = upstreamBody.user as string;
 	const barbotAuthToken = getBearerToken(req);
 
 	const reportUsageOnce = async (payload?: DifyEventPayload) => {
@@ -774,6 +919,31 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 					elapsed: typeof elapsed === "number" && Number.isFinite(elapsed) ? elapsed : undefined,
 				})}\n\n`,
 			);
+			if (difyApiMode === "workflow") {
+				const answer = extractWorkflowOutputText(payload);
+				if (answer) {
+					sawForwardedMessage = true;
+					res.write(
+						`data: ${JSON.stringify({
+							event: "message",
+							answer,
+							message_id: responseId,
+							task_id: taskId,
+						})}\n\n`,
+					);
+				}
+				const endPayload: DifyEventPayload = {
+					event: "message_end",
+					message_id: responseId,
+					id: responseId,
+					task_id: taskId,
+					metadata: payload.metadata,
+					usage: payload.usage,
+				};
+				await reportUsageOnce(endPayload);
+				sawMessageEnd = true;
+				res.write(`data: ${JSON.stringify(endPayload)}\n\n`);
+			}
 			return;
 		}
 
@@ -802,6 +972,7 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 				const fallback = await fetchMessagesFallback({
 					conversationId,
 					user,
+					apiKey: difyApiKey,
 					responseId,
 				});
 				if (fallback) {
@@ -878,6 +1049,7 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 				const fallback = await fetchMessagesFallback({
 					conversationId,
 					user,
+					apiKey: difyApiKey,
 					responseId,
 				});
 				if (fallback) {
@@ -924,12 +1096,15 @@ async function proxySseChat(req: http.IncomingMessage, res: http.ServerResponse)
 }
 
 async function proxyStop(req: http.IncomingMessage, res: http.ServerResponse) {
-	if (!DIFY_API_KEY) {
-		sendJson(req, res, 500, { error: "DIFY_API_KEY is not set" });
+	const body = (await readJsonBody(req)) as { task_id?: string; user?: string; model?: string };
+	const modelId = resolveDifyModelId(body.model);
+	const difyApiKey = resolveDifyApiKey(modelId);
+	const difyApiMode = resolveDifyApiMode(modelId);
+	if (!difyApiKey) {
+		sendJson(req, res, 500, { error: `Dify API key is not set for model: ${modelId}` });
 		return;
 	}
 
-	const body = (await readJsonBody(req)) as { task_id?: string; user?: string };
 	const taskId = body.task_id;
 	const user = body.user;
 	if (!taskId || !user) {
@@ -938,10 +1113,14 @@ async function proxyStop(req: http.IncomingMessage, res: http.ServerResponse) {
 	}
 
 	try {
-		const upstream = await fetch(`${DIFY_BASE_URL}/chat-messages/${encodeURIComponent(taskId)}/stop`, {
+		const endpoint =
+			difyApiMode === "workflow"
+				? `${DIFY_BASE_URL}/workflows/tasks/${encodeURIComponent(taskId)}/stop`
+				: `${DIFY_BASE_URL}/chat-messages/${encodeURIComponent(taskId)}/stop`;
+		const upstream = await fetch(endpoint, {
 			method: "POST",
 			headers: {
-				Authorization: `Bearer ${DIFY_API_KEY}`,
+				Authorization: `Bearer ${difyApiKey}`,
 				"Content-Type": "application/json",
 			},
 			body: JSON.stringify({ user }),
@@ -959,12 +1138,14 @@ async function proxyStop(req: http.IncomingMessage, res: http.ServerResponse) {
 }
 
 async function proxyGet(req: http.IncomingMessage, res: http.ServerResponse, difyPath: string) {
-	if (!DIFY_API_KEY) {
-		sendJson(req, res, 500, { error: "DIFY_API_KEY is not set" });
+	const hostUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
+	const modelId = resolveDifyModelId(hostUrl.searchParams.get("model"));
+	const difyApiKey = resolveDifyApiKey(modelId);
+	if (!difyApiKey) {
+		sendJson(req, res, 500, { error: `Dify API key is not set for model: ${modelId}` });
 		return;
 	}
 
-	const hostUrl = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 	const target = new URL(`${DIFY_BASE_URL}${difyPath}`);
 	hostUrl.searchParams.forEach((value, key) => {
 		target.searchParams.set(key, value);
@@ -973,7 +1154,7 @@ async function proxyGet(req: http.IncomingMessage, res: http.ServerResponse, dif
 	try {
 		const upstream = await fetch(target.toString(), {
 			headers: {
-				Authorization: `Bearer ${DIFY_API_KEY}`,
+				Authorization: `Bearer ${difyApiKey}`,
 			},
 		});
 		const text = await upstream.text();
@@ -1075,7 +1256,7 @@ const server = http.createServer((req, res) => {
 
 server.listen(PORT, () => {
 	console.log(`Dify BFF listening on http://localhost:${PORT}`);
-	if (!DIFY_API_KEY) {
-		console.warn("Warning: DIFY_API_KEY is empty; set it in the environment before chatting.");
+	if (!resolveDifyApiKey(DIFY_DEFAULT_MODEL)) {
+		console.warn("Warning: default Dify API key is empty; set DIFY_API_KEY or a model-specific key.");
 	}
 });

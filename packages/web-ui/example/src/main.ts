@@ -387,6 +387,8 @@ const getPlanLabel = () => {
 
 const getCurrentModel = () => agent?.state.model || DIFY_MODEL;
 
+const getModelProviderLabel = (provider: string) => (provider === "dify" ? "BatBot" : provider);
+
 const selectModel = async (model: Model<any>) => {
 	if (!agent) return;
 	agent.state.model = model;
@@ -412,7 +414,7 @@ const renderModelSelector = () => {
 			<span class="example-model-icon">${icon(Cpu, "sm")}</span>
 			<span class="example-model-copy">
 				<span class="example-model-name">${currentModel.name || currentModel.id}</span>
-				<span class="example-model-provider">${currentModel.provider}</span>
+				<span class="example-model-provider">${getModelProviderLabel(currentModel.provider)}</span>
 			</span>
 			<span class="example-model-chevron">${icon(ChevronDown, "sm")}</span>
 		</button>
@@ -430,7 +432,9 @@ const renderModelSelector = () => {
 						>
 							<span class="example-model-option-main">
 								<span class="example-model-option-name">${model.name || model.id}</span>
-								<span class="example-model-option-meta">${model.provider} · ${model.contextWindow.toLocaleString()} context</span>
+								<span class="example-model-option-meta"
+									>${getModelProviderLabel(model.provider)} · ${model.contextWindow.toLocaleString()} context</span
+								>
 							</span>
 							${model.id === currentModel.id ? html`<span>${icon(Check, "sm")}</span>` : ""}
 						</button>`,

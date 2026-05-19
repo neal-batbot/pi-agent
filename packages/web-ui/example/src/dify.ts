@@ -91,7 +91,13 @@ export const DIFY_MODEL: Model<any> = {
 	maxTokens: 8192,
 };
 
-export const DIFY_MODELS: Model<any>[] = [DIFY_MODEL];
+export const DIFY_MCU_AGENT_V3_MODEL: Model<any> = {
+	...DIFY_MODEL,
+	id: "mcuAgent_v3",
+	name: "TI",
+};
+
+export const DIFY_MODELS: Model<any>[] = [DIFY_MODEL, DIFY_MCU_AGENT_V3_MODEL];
 
 export const DRAGONCODE_GPT55_MODEL: Model<any> = {
 	id: "gpt-5.5",
@@ -116,7 +122,7 @@ export const DRAGONCODE_GPT55_MODEL: Model<any> = {
 	},
 };
 
-export const AVAILABLE_MODELS: Model<any>[] = [DIFY_MODEL, DRAGONCODE_GPT55_MODEL];
+export const AVAILABLE_MODELS: Model<any>[] = [DIFY_MODEL, DIFY_MCU_AGENT_V3_MODEL, DRAGONCODE_GPT55_MODEL];
 
 export function getDifyUserId(): string {
 	const existing = window.localStorage.getItem(DIFY_USER_STORAGE_KEY);
@@ -343,14 +349,14 @@ function createErrorMessage(model: Model<any>, message: string, reason: "error" 
 	};
 }
 
-async function stopDifyTask(baseUrl: string, taskId: string, user: string) {
+async function stopDifyTask(baseUrl: string, taskId: string, user: string, modelId: string) {
 	try {
 		await fetch(`${baseUrl}/stop`, {
 			method: "POST",
 			headers: {
 				"Content-Type": "application/json",
 			},
-			body: JSON.stringify({ task_id: taskId, user }),
+			body: JSON.stringify({ task_id: taskId, user, model: modelId }),
 		});
 	} catch (error) {
 		console.warn("Failed to stop Dify task:", error);
@@ -361,12 +367,14 @@ async function fetchDifyMessageAnswer(
 	baseUrl: string,
 	conversationId: string,
 	user: string,
+	modelId: string,
 	responseId?: string,
 ): Promise<string | undefined> {
 	try {
 		const url = new URL(`${baseUrl}/messages`, window.location.href);
 		url.searchParams.set("conversation_id", conversationId);
 		url.searchParams.set("user", user);
+		url.searchParams.set("model", modelId);
 		url.searchParams.set("limit", "20");
 
 		const response = await fetch(url.toString());
@@ -441,7 +449,7 @@ export function createDifyStreamFn(config?: {
 
 			const abortHandler = () => {
 				if (taskId) {
-					void stopDifyTask(baseUrl, taskId, user);
+					void stopDifyTask(baseUrl, taskId, user, model.id);
 				}
 			};
 
@@ -456,6 +464,7 @@ export function createDifyStreamFn(config?: {
 						...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
 					},
 					body: JSON.stringify({
+						model: model.id,
 						inputs: {},
 						query,
 						conversation_id: conversationId || "",
@@ -686,6 +695,7 @@ export function createDifyStreamFn(config?: {
 									baseUrl,
 									payload.conversation_id,
 									user,
+									model.id,
 									responseId,
 								);
 								if (fallbackAnswer) {
