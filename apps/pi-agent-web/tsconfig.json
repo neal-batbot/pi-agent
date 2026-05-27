@@ -1,0 +1,16 @@
+{
+	"extends": "../../tsconfig.base.json",
+	"compilerOptions": {
+		"module": "NodeNext",
+		"moduleResolution": "NodeNext",
+		"lib": ["ES2022", "DOM", "DOM.Iterable"],
+		"types": ["node", "vitest/globals"],
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"paths": {
+			"@earendil-works/pi-web-ui": ["../../packages/web-ui/src/index.ts"],
+			"@earendil-works/pi-web-ui/app.css": ["../../packages/web-ui/src/app.css"]
+		}
+	},
+	"include": ["src/**/*.ts", "test/**/*.ts"]
+}
