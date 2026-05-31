@@ -2,8 +2,11 @@ import {
 	type AgentSessionEvent,
 	AuthStorage,
 	createAgentSession,
+	DefaultResourceLoader,
+	getAgentDir,
 	ModelRegistry,
 	SessionManager,
+	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import type { ModelSelection } from "../shared/types.js";
 import { createArtifactsToolDefinition } from "./artifacts-tool.js";
@@ -25,6 +28,17 @@ function resolveOptionalModel(registry: ModelRegistry, selection: ModelSelection
 	return selection ? resolveRequiredModel(registry, selection) : undefined;
 }
 
+export function createWebRuntimeAppendSystemPrompt(): string {
+	return [
+		"Pi Agent Web runs as a browser control plane with real workspace tools.",
+		"When the user asks you to create, update, or save a file or artifact, call the appropriate tool in that same turn.",
+		"Use write/edit for workspace files. Use artifacts for browser-previewable drafts, documents, diagrams, or standalone HTML artifacts.",
+		"If the user confirms a previously proposed file or artifact creation, perform the tool call immediately.",
+		"Do not reply with only future-tense text such as 'I will create it now' when a tool can complete the requested action.",
+		"Ask a clarification question only when the target file/artifact or requested output is genuinely ambiguous.",
+	].join("\n");
+}
+
 export const createPiAgentRuntime: AgentRuntimeFactory = async ({
 	session,
 	workspace,
@@ -33,9 +47,20 @@ export const createPiAgentRuntime: AgentRuntimeFactory = async ({
 }): Promise<AgentRuntime> => {
 	const modelRegistry = createModelRegistry();
 	const sessionManager = SessionManager.open(session.path, undefined, workspace.path);
+	const agentDir = getAgentDir();
+	const settingsManager = SettingsManager.create(workspace.path, agentDir);
+	const resourceLoader = new DefaultResourceLoader({
+		cwd: workspace.path,
+		agentDir,
+		settingsManager,
+		appendSystemPromptOverride: (base) => [...base, createWebRuntimeAppendSystemPrompt()],
+	});
+	await resourceLoader.reload();
 	const { session: agentSession } = await createAgentSession({
 		cwd: workspace.path,
 		sessionManager,
+		settingsManager,
+		resourceLoader,
 		modelRegistry,
 		model: resolveOptionalModel(modelRegistry, modelSelection),
 		customTools: [createArtifactsToolDefinition(sessionManager.buildSessionContext().messages)],

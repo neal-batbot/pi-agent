@@ -66,13 +66,15 @@ const DEFAULT_USAGE = {
 	totalTokens: 0,
 	cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
 };
+const INTERNAL_WORKSPACE_ACTION_RETRY_PREFIX = "[pi-agent-web internal workspace action retry]";
+const INTERNAL_WORKSPACE_ACTION_RETRY_MARKER = "The previous turn ended without calling a workspace action tool.";
 
 export function createRemoteSessionState(history: SessionHistoryResponse, models: ModelSummary[]): RemoteSessionState {
 	return {
 		agentState: createMutableAgentState({
 			model: resolveModel(history.model, models),
 			thinkingLevel: toThinkingLevel(history.thinkingLevel),
-			messages: history.messages.filter(isAgentMessage),
+			messages: history.messages.filter(isVisibleAgentMessage),
 		}),
 		timeline: [],
 		status: history.status,
@@ -93,10 +95,21 @@ export function reduceDaemonEvent(state: RemoteSessionState, event: DaemonEvent)
 		case "runtime_started":
 			return next;
 
+		case "runtime_idle":
+			agentState.isStreaming = false;
+			agentState.streamingMessage = undefined;
+			next.lastAgentEvent = { type: "agent_end", messages: [] };
+			return next;
+
 		case "extension_ui_request":
 			return next;
 
 		case "prompt_queued": {
+			if (event.visibility === "internal" || isInternalControlPrompt(event.prompt)) {
+				agentState.isStreaming = true;
+				next.lastAgentEvent = { type: "agent_start" };
+				return next;
+			}
 			if (hasTrailingUserMessage(agentState.messages, event.prompt)) {
 				agentState.isStreaming = true;
 				next.lastAgentEvent = { type: "agent_start" };
@@ -193,6 +206,10 @@ function applyAgentEvent(state: RemoteSessionState, event: AgentSessionEvent): R
 			return state;
 
 		case "message_start":
+			if (!isVisibleAgentMessage(event.message)) {
+				state.lastAgentEvent = { type: "agent_start" };
+				return state;
+			}
 			agentState.streamingMessage = event.message;
 			state.lastAgentEvent = event;
 			return state;
@@ -203,6 +220,10 @@ function applyAgentEvent(state: RemoteSessionState, event: AgentSessionEvent): R
 			return state;
 
 		case "message_end":
+			if (!isVisibleAgentMessage(event.message)) {
+				state.lastAgentEvent = { type: "agent_start" };
+				return state;
+			}
 			agentState.streamingMessage = undefined;
 			agentState.messages = appendMessageIfMissing(agentState.messages, event.message);
 			state.lastAgentEvent = event;
@@ -247,7 +268,9 @@ function applyAgentEvent(state: RemoteSessionState, event: AgentSessionEvent): R
 			agentState.isStreaming = false;
 			agentState.streamingMessage = undefined;
 			for (const message of event.messages) {
-				agentState.messages = appendMessageIfMissing(agentState.messages, message);
+				if (isVisibleAgentMessage(message)) {
+					agentState.messages = appendMessageIfMissing(agentState.messages, message);
+				}
 			}
 			state.status = "idle";
 			state.lastAgentEvent = event;
@@ -347,6 +370,12 @@ function isAgentMessage(value: unknown): value is AgentMessage {
 	if (value.role === "assistant") return isAssistantMessage(value);
 	if (value.role === "toolResult") return isToolResultMessage(value);
 	return false;
+}
+
+function isVisibleAgentMessage(value: unknown): value is AgentMessage {
+	if (!isAgentMessage(value)) return false;
+	if (value.role !== "user") return true;
+	return !isInternalControlPrompt(userMessageText(value));
 }
 
 function isAssistantMessage(value: unknown): value is AssistantMessage {
@@ -450,7 +479,7 @@ function hasTrailingUserMessage(messages: AgentMessage[], content: string): bool
 }
 
 function messageKey(message: AgentMessage): string {
-	if (message.role === "toolResult") return `tool:${message.toolCallId}:${message.timestamp}`;
+	if (message.role === "toolResult") return `tool:${message.toolCallId}`;
 	if (message.role === "assistant") return `assistant:${message.timestamp}:${message.model}:${message.stopReason}`;
 	return `user:${message.timestamp}`;
 }
@@ -461,6 +490,14 @@ function userMessageText(message: Extract<AgentMessage, { role: "user" }>): stri
 		.filter(isTextContent)
 		.map((content) => content.text)
 		.join("\n");
+}
+
+function isInternalControlPrompt(value: unknown): boolean {
+	return (
+		typeof value === "string" &&
+		(value.startsWith(INTERNAL_WORKSPACE_ACTION_RETRY_PREFIX) ||
+			value.startsWith(INTERNAL_WORKSPACE_ACTION_RETRY_MARKER))
+	);
 }
 
 function createAssistantErrorMessage(

@@ -21,6 +21,17 @@ const models: ModelSummary[] = [
 		configured: true,
 	},
 ];
+const internalRetryPrompt = [
+	"[pi-agent-web internal workspace action retry]",
+	"The previous turn ended without calling a workspace action tool.",
+].join("\n");
+const legacyInternalRetryPrompt = [
+	"The previous turn ended without calling a workspace action tool.",
+	"",
+	"The user's request requires a real workspace action, not a text-only promise.",
+	"",
+	"Call write, edit, or artifacts now to complete this request:",
+].join("\n");
 
 function history(messages = [] as SessionHistoryResponse["messages"]): SessionHistoryResponse {
 	return {
@@ -68,6 +79,44 @@ describe("remote session reducer", () => {
 		expect(state.agentState.model.id).toBe("test-model");
 	});
 
+	it("filters internal retry prompts from hydrated history", () => {
+		const toolResult: ToolResultMessage<unknown> = {
+			role: "toolResult",
+			toolCallId: "tool-1",
+			toolName: "write",
+			content: [{ type: "text", text: "ok" }],
+			isError: false,
+			timestamp: 4,
+		};
+		const state = createRemoteSessionState(
+			history([
+				{ role: "user", content: "create file", timestamp: 1 },
+				assistantMessage("fake success", 2),
+				{ role: "user", content: internalRetryPrompt, timestamp: 3 },
+				toolResult,
+				assistantMessage("done", 5),
+			]),
+			models,
+		);
+
+		expect(state.agentState.messages.map((message) => message.role)).toEqual([
+			"user",
+			"assistant",
+			"toolResult",
+			"assistant",
+		]);
+		expect(JSON.stringify(state.agentState.messages)).not.toContain("internal workspace action retry");
+	});
+
+	it("filters legacy guard retry prompts whose persisted text has no prefix", () => {
+		const state = createRemoteSessionState(
+			history([{ role: "user", content: [{ type: "text", text: legacyInternalRetryPrompt }], timestamp: 1 }]),
+			models,
+		);
+
+		expect(state.agentState.messages).toEqual([]);
+	});
+
 	it("uses the first configured model when history has no model", () => {
 		const state = createRemoteSessionState({ ...history(), model: undefined }, models);
 
@@ -108,6 +157,65 @@ describe("remote session reducer", () => {
 		expect(state.agentState.isStreaming).toBe(true);
 		expect(state.agentState.messages).toMatchObject([{ role: "user", content: "run checks" }]);
 		expect(state.lastAgentEvent?.type).toBe("agent_start");
+	});
+
+	it("does not add internal retry prompt events to visible chat messages", () => {
+		let state = createRemoteSessionState(history(), models);
+		state = reduceDaemonEvent(state, {
+			type: "prompt_queued",
+			sessionId: "session-1",
+			prompt: internalRetryPrompt,
+			status: "streaming",
+		});
+		state = reduceDaemonEvent(
+			state,
+			agentEvent({
+				type: "message_end",
+				message: { role: "user", content: [{ type: "text", text: internalRetryPrompt }], timestamp: 2 },
+			}),
+		);
+
+		expect(state.agentState.isStreaming).toBe(true);
+		expect(state.agentState.messages).toEqual([]);
+		expect(state.lastAgentEvent?.type).toBe("agent_start");
+	});
+
+	it("does not add legacy internal retry user messages to visible chat messages", () => {
+		let state = createRemoteSessionState(history(), models);
+		state = reduceDaemonEvent(
+			state,
+			agentEvent({
+				type: "message_end",
+				message: { role: "user", content: [{ type: "text", text: legacyInternalRetryPrompt }], timestamp: 2 },
+			}),
+		);
+
+		expect(state.agentState.messages).toEqual([]);
+	});
+
+	it("keeps tool results visible after an internal retry prompt", () => {
+		let state = createRemoteSessionState(history(), models);
+		const result: ToolResultMessage<unknown> = {
+			role: "toolResult",
+			toolCallId: "tool-1",
+			toolName: "write",
+			content: [{ type: "text", text: "ok" }],
+			isError: false,
+			timestamp: 3,
+		};
+
+		state = reduceDaemonEvent(state, {
+			type: "prompt_queued",
+			sessionId: "session-1",
+			prompt: internalRetryPrompt,
+			status: "streaming",
+		});
+		state = reduceDaemonEvent(
+			state,
+			agentEvent({ type: "tool_execution_end", toolCallId: "tool-1", toolName: "write", result, isError: false }),
+		);
+
+		expect(state.agentState.messages).toEqual([result]);
 	});
 
 	it("optimistically adds a local user prompt and ignores duplicate prompt_queued echoes", () => {
@@ -231,5 +339,39 @@ describe("remote session reducer", () => {
 
 		expect(state.agentState.pendingToolCalls.has("tool-1")).toBe(false);
 		expect(state.agentState.messages).toEqual([result]);
+	});
+
+	it("does not duplicate tool results when tool_execution_end and turn_end share a tool call", () => {
+		let state = createRemoteSessionState(history(), models);
+		const result: ToolResultMessage<unknown> = {
+			role: "toolResult",
+			toolCallId: "tool-1",
+			toolName: "artifacts",
+			content: [{ type: "text", text: "created artifact" }],
+			isError: false,
+			timestamp: 10,
+		};
+
+		state = reduceDaemonEvent(
+			state,
+			agentEvent({
+				type: "tool_execution_end",
+				toolCallId: "tool-1",
+				toolName: "artifacts",
+				result,
+				isError: false,
+			}),
+		);
+		state = reduceDaemonEvent(
+			state,
+			agentEvent({
+				type: "turn_end",
+				message: assistantMessage("done", 11),
+				toolResults: [{ ...result, timestamp: 12 }],
+			}),
+		);
+
+		expect(state.agentState.messages.filter((message) => message.role === "toolResult")).toHaveLength(1);
+		expect(state.agentState.messages.map((message) => message.role)).toEqual(["toolResult", "assistant"]);
 	});
 });

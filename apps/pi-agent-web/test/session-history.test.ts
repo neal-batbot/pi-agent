@@ -125,4 +125,23 @@ describe("session history", () => {
 
 		expect(history.model).toEqual({ provider: "openai-codex", id: "gpt-5.4-mini" });
 	});
+
+	it("uses Web metadata model selections when JSONL has no flushed model", () => {
+		const manager = SessionManager.create(workspace.path);
+		const summary = createSummary(workspace, manager);
+
+		const history = readSessionHistory(
+			summary,
+			workspace,
+			"idle",
+			{
+				provider: "openai-codex",
+				id: "gpt-5.3-codex",
+			},
+			"resume this work",
+		);
+
+		expect(history.model).toEqual({ provider: "openai-codex", id: "gpt-5.3-codex" });
+		expect(history.interruptedPrompt).toBe("resume this work");
+	});
 });

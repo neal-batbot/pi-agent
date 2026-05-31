@@ -3,6 +3,9 @@ import { resolve } from "node:path";
 
 export default defineConfig({
 	root: ".",
+	define: {
+		process: { env: {} },
+	},
 	resolve: {
 		alias: [
 			{
@@ -12,6 +15,10 @@ export default defineConfig({
 			{
 				find: "@earendil-works/pi-web-ui",
 				replacement: resolve(__dirname, "../../packages/web-ui/src/index.ts"),
+			},
+			{
+				find: "process",
+				replacement: resolve(__dirname, "src/client/process-shim.ts"),
 			},
 		],
 	},

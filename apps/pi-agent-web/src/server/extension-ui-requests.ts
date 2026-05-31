@@ -48,7 +48,13 @@ export class ExtensionUiRequestRegistry {
 	}
 
 	get(requestId: string): ExtensionUiRequest | undefined {
-		return this.#requests.get(requestId);
+		const request = this.#requests.get(requestId);
+		if (!request) return undefined;
+		if (this.isExpired(request)) {
+			this.#requests.delete(requestId);
+			return undefined;
+		}
+		return request;
 	}
 
 	respond(options: RespondExtensionUiRequestOptions): ExtensionUiResponse {
@@ -62,7 +68,7 @@ export class ExtensionUiRequestRegistry {
 		if (request.status !== "pending") {
 			throw new Error(`Extension UI request already responded: ${options.requestId}`);
 		}
-		if (request.expiresAt !== undefined && request.expiresAt <= this.#now()) {
+		if (this.isExpired(request)) {
 			this.#requests.delete(options.requestId);
 			throw new Error(`Extension UI request expired: ${options.requestId}`);
 		}
@@ -76,5 +82,9 @@ export class ExtensionUiRequestRegistry {
 		request.status = "responded";
 		request.response = response;
 		return response;
+	}
+
+	private isExpired(request: ExtensionUiRequest): boolean {
+		return request.expiresAt !== undefined && request.expiresAt <= this.#now();
 	}
 }

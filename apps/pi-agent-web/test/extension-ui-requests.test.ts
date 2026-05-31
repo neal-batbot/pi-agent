@@ -3,12 +3,12 @@ import { ExtensionUiRequestRegistry } from "../src/server/extension-ui-requests.
 
 describe("extension UI request registry", () => {
 	it("creates pending extension UI requests", () => {
-		const registry = new ExtensionUiRequestRegistry();
+		const registry = new ExtensionUiRequestRegistry({ now: () => 1_000 });
 
 		const request = registry.create({
 			sessionId: "session-1",
 			kind: "select",
-			expiresAt: 2000,
+			expiresAt: 2_000,
 			payload: { title: "Pick a target", options: ["alpha", "beta"] },
 		});
 
@@ -67,5 +67,28 @@ describe("extension UI request registry", () => {
 				value: "done",
 			}),
 		).toThrow("already responded");
+	});
+
+	it("drops expired requests when they are read", () => {
+		let now = 1_000;
+		const registry = new ExtensionUiRequestRegistry({ now: () => now });
+		const request = registry.create({ sessionId: "session-1", kind: "confirm", expiresAt: 1_500 });
+
+		expect(registry.get(request.id)).toBeDefined();
+
+		now = 1_500;
+
+		expect(registry.get(request.id)).toBeUndefined();
+	});
+
+	it("rejects responses to expired requests", () => {
+		let now = 1_000;
+		const registry = new ExtensionUiRequestRegistry({ now: () => now });
+		const request = registry.create({ sessionId: "session-1", kind: "confirm", expiresAt: 1_500 });
+
+		now = 1_501;
+
+		expect(() => registry.respond({ requestId: request.id, sessionId: "session-1", value: true })).toThrow("expired");
+		expect(registry.get(request.id)).toBeUndefined();
 	});
 });

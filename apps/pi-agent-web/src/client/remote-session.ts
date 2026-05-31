@@ -1,4 +1,4 @@
-import type { AgentEvent } from "@earendil-works/pi-agent-core";
+import type { AgentEvent, AgentMessage, AgentToolCall } from "@earendil-works/pi-agent-core";
 import type { AgentState } from "@earendil-works/pi-web-ui";
 import type {
 	DaemonEvent,
@@ -18,6 +18,8 @@ export class RemotePiAgentSession {
 	private remoteState;
 	private readonly listeners = new Set<(event: AgentEvent) => void>();
 	private readonly daemonListeners = new Set<(event: DaemonEvent) => void>();
+	private readonly locallyReplayedArtifactCalls = new Set<string>();
+	private readonly pendingArtifactToolEnds = new Set<string>();
 	private readonly socket: WebSocket;
 	private readonly apiBaseUrl: string;
 	private readonly paths: ScopedSessionPaths;
@@ -65,10 +67,12 @@ export class RemotePiAgentSession {
 	}
 
 	async prompt(input: string): Promise<void> {
-		this.remoteState = enqueueLocalPrompt(this.remoteState, input);
+		const prompt = input.trim();
+		if (!prompt) return;
+		this.remoteState = enqueueLocalPrompt(this.remoteState, prompt);
 		this.notifyLastEvent();
 		try {
-			await this.post(this.paths.prompt, { prompt: input });
+			await this.post(this.paths.prompt, { prompt });
 		} catch (error) {
 			this.applyDaemonEvent({
 				type: "runtime_error",
@@ -81,15 +85,42 @@ export class RemotePiAgentSession {
 	}
 
 	abort(): void {
-		void this.post(this.paths.abort, {});
+		void this.post(this.paths.abort, {}).catch((error: unknown) => {
+			this.applyDaemonEvent({
+				type: "runtime_error",
+				sessionId: this.paths.sessionId,
+				message: error instanceof Error ? error.message : String(error),
+				status: "error",
+			});
+		});
 	}
 
 	async stop(): Promise<void> {
-		await this.post(this.paths.stop, {});
+		try {
+			await this.post(this.paths.stop, {});
+		} catch (error) {
+			this.applyDaemonEvent({
+				type: "runtime_error",
+				sessionId: this.paths.sessionId,
+				message: error instanceof Error ? error.message : String(error),
+				status: "error",
+			});
+			throw error;
+		}
 	}
 
 	async setModel(selection: ModelSelection): Promise<void> {
-		await this.post(this.paths.model, selection);
+		try {
+			await this.post(this.paths.model, selection);
+		} catch (error) {
+			this.applyDaemonEvent({
+				type: "runtime_error",
+				sessionId: this.paths.sessionId,
+				message: error instanceof Error ? error.message : String(error),
+				status: "error",
+			});
+			throw error;
+		}
 		this.remoteState = updateRemoteSessionModel(this.remoteState, selection, this.models);
 		this.notifyLastEvent();
 	}
@@ -101,11 +132,38 @@ export class RemotePiAgentSession {
 	}
 
 	private applyDaemonEvent(event: DaemonEvent): void {
+		if (event.sessionId !== this.paths.sessionId) return;
 		this.remoteState = reduceDaemonEvent(this.remoteState, event);
+		void this.replayPendingArtifactTools(event);
 		for (const listener of this.daemonListeners) {
 			listener(event);
 		}
 		this.notifyLastEvent();
+	}
+
+	private async replayPendingArtifactTools(event: DaemonEvent): Promise<void> {
+		const toolEnd = getSuccessfulArtifactToolEnd(event);
+		if (toolEnd) this.pendingArtifactToolEnds.add(toolEnd.toolCallId);
+		if (this.pendingArtifactToolEnds.size === 0) return;
+		const tool = this.remoteState.agentState.tools.find((candidate) => candidate.name === "artifacts");
+		if (!tool) return;
+
+		for (const toolCallId of Array.from(this.pendingArtifactToolEnds)) {
+			if (this.locallyReplayedArtifactCalls.has(toolCallId)) {
+				this.pendingArtifactToolEnds.delete(toolCallId);
+				continue;
+			}
+			const toolCall = findArtifactToolCall(this.remoteState.agentState.messages, toolCallId);
+			if (!toolCall) continue;
+			this.pendingArtifactToolEnds.delete(toolCallId);
+			this.locallyReplayedArtifactCalls.add(toolCallId);
+			try {
+				const params = tool.prepareArguments ? tool.prepareArguments(toolCall.arguments) : toolCall.arguments;
+				await tool.execute(toolCall.id, params);
+			} catch {
+				// The remote result is already in AgentState; avoid surfacing a second UI-only failure.
+			}
+		}
 	}
 
 	private notifyLastEvent(): void {
@@ -123,12 +181,14 @@ export class RemotePiAgentSession {
 			body: JSON.stringify(body),
 		});
 		if (!response.ok) {
-			throw new Error(`Request failed: ${response.status} ${response.statusText}`);
+			throw new Error(await readResponseErrorMessage(response));
 		}
 	}
 
 	private toWebSocketUrl(path: string): string {
-		const base = new URL(this.apiBaseUrl || window.location.origin, window.location.href);
+		const origin = this.apiBaseUrl || globalThis.location?.origin || "http://localhost";
+		const href = globalThis.location?.href || origin;
+		const base = new URL(origin, href);
 		base.protocol = base.protocol === "https:" ? "wss:" : "ws:";
 		base.pathname = path;
 		base.search = "";
@@ -140,6 +200,7 @@ export interface ScopedSessionPaths {
 	sessionId: string;
 	history: string;
 	prompt: string;
+	resumeInterrupted: string;
 	model: string;
 	abort: string;
 	stop: string;
@@ -154,6 +215,7 @@ export function createScopedSessionPaths(workspaceId: string, sessionId: string)
 		sessionId,
 		history: `${base}/history`,
 		prompt: `${base}/prompt`,
+		resumeInterrupted: `${base}/resume-interrupted`,
 		model: `${base}/model`,
 		abort: `${base}/abort`,
 		stop: `${base}/stop`,
@@ -165,12 +227,71 @@ export function createScopedSessionPaths(workspaceId: string, sessionId: string)
 
 function parseDaemonEvent(data: unknown): DaemonEvent | undefined {
 	if (typeof data !== "string") return undefined;
-	const value = JSON.parse(data) as unknown;
+	let value: unknown;
+	try {
+		value = JSON.parse(data) as unknown;
+	} catch {
+		return undefined;
+	}
 	if (!isRecord(value) || typeof value.type !== "string" || typeof value.sessionId !== "string") return undefined;
-	if (typeof value.status !== "string") return undefined;
+	if (!isSessionStatus(value.status)) return undefined;
 	return value as DaemonEvent;
+}
+
+export interface ArtifactToolEnd {
+	toolCallId: string;
+}
+
+export function getSuccessfulArtifactToolEnd(event: DaemonEvent): ArtifactToolEnd | undefined {
+	if (event.type !== "agent_event") return undefined;
+	if (!isRecord(event.event)) return undefined;
+	if (event.event.type !== "tool_execution_end") return undefined;
+	if (event.event.toolName !== "artifacts") return undefined;
+	if (event.event.isError !== false) return undefined;
+	if (typeof event.event.toolCallId !== "string") return undefined;
+	return { toolCallId: event.event.toolCallId };
+}
+
+export function findArtifactToolCall(messages: readonly AgentMessage[], toolCallId: string): AgentToolCall | undefined {
+	for (const message of messages) {
+		if (message.role !== "assistant") continue;
+		for (const content of message.content) {
+			if (!isArtifactToolCall(content)) continue;
+			if (content.id === toolCallId) return content;
+		}
+	}
+	return undefined;
+}
+
+function isArtifactToolCall(value: unknown): value is AgentToolCall {
+	return (
+		isRecord(value) &&
+		value.type === "toolCall" &&
+		value.name === "artifacts" &&
+		typeof value.id === "string" &&
+		"arguments" in value
+	);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null;
+}
+
+function isSessionStatus(value: unknown): value is DaemonEvent["status"] {
+	return value === "idle" || value === "streaming" || value === "stopped" || value === "error";
+}
+
+async function readResponseErrorMessage(response: Response): Promise<string> {
+	const fallback = response.statusText
+		? `Request failed: ${response.status} ${response.statusText}`
+		: `Request failed: ${response.status}`;
+	try {
+		const value = (await response.json()) as unknown;
+		if (isRecord(value) && typeof value.error === "string" && value.error.trim()) {
+			return value.error;
+		}
+		return fallback;
+	} catch {
+		return fallback;
+	}
 }

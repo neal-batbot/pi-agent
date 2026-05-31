@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SessionDaemon } from "../src/sessiond/session-daemon.js";
+import { INTERNAL_WORKSPACE_ACTION_RETRY_PREFIX, SessionDaemon } from "../src/sessiond/session-daemon.js";
 import type { AgentRuntime, AgentRuntimeFactory } from "../src/sessiond/types.js";
 import type { ModelSelection, SessionSummary, Workspace } from "../src/shared/types.js";
 
@@ -53,7 +53,29 @@ describe("SessionDaemon", () => {
 		expect(prompts).toEqual(["hello"]);
 		expect(events).toContain("runtime_started");
 		expect(events).toContain("prompt_queued");
+		expect(events).toContain("runtime_idle");
 		expect(daemon.getStatus(summary.id)).toBe("idle");
+	});
+
+	it("broadcasts events to global listeners", async () => {
+		const daemon = new SessionDaemon(async () => ({
+			prompt: async () => {},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {},
+			reload: async () => {},
+		}));
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+		const events: string[] = [];
+
+		daemon.subscribeAll((event) => events.push(event.type));
+		await daemon.start(summary, workspace);
+		await daemon.prompt(summary, workspace, "hello");
+
+		expect(events).toContain("runtime_started");
+		expect(events).toContain("prompt_queued");
+		expect(events).toContain("runtime_idle");
 	});
 
 	it("enqueues prompts without waiting for runtime completion", async () => {
@@ -87,6 +109,7 @@ describe("SessionDaemon", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		expect(daemon.getStatus(summary.id)).toBe("idle");
+		expect(events).toContain("runtime_idle");
 	});
 
 	it("enqueues prompts without waiting for runtime startup", async () => {
@@ -120,9 +143,91 @@ describe("SessionDaemon", () => {
 		});
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
-		expect(events).toEqual(["prompt_queued", "runtime_started"]);
+		expect(events).toEqual(["prompt_queued", "runtime_started", "runtime_idle"]);
 		expect(prompts).toEqual(["hello"]);
 		expect(daemon.getStatus(summary.id)).toBe("idle");
+	});
+
+	it("aborts an enqueued prompt before slow runtime startup can execute it", async () => {
+		let resolveFactory: ((runtime: AgentRuntime) => void) | undefined;
+		const prompts: string[] = [];
+		const stops: string[] = [];
+		const daemon = new SessionDaemon(
+			async () =>
+				new Promise<AgentRuntime>((resolve) => {
+					resolveFactory = resolve;
+				}),
+		);
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+		const events: string[] = [];
+
+		daemon.subscribe(summary.id, (event) => events.push(event.type));
+		await daemon.enqueuePrompt(summary, workspace, "create an html file");
+		await daemon.abort(summary.id);
+
+		expect(daemon.getStatus(summary.id)).toBe("idle");
+		expect(events).toEqual(["prompt_queued", "runtime_aborted"]);
+
+		resolveFactory?.({
+			prompt: async (text) => {
+				prompts.push(text);
+			},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {
+				stops.push("stop");
+			},
+			reload: async () => {},
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(prompts).toEqual([]);
+		expect(stops).toEqual(["stop"]);
+		expect(daemon.hasRuntime(summary.id)).toBe(false);
+		expect(daemon.getStatus(summary.id)).toBe("idle");
+		expect(events).toEqual(["prompt_queued", "runtime_aborted"]);
+	});
+
+	it("stops an enqueued prompt before slow runtime startup can execute it", async () => {
+		let resolveFactory: ((runtime: AgentRuntime) => void) | undefined;
+		const prompts: string[] = [];
+		const stops: string[] = [];
+		const daemon = new SessionDaemon(
+			async () =>
+				new Promise<AgentRuntime>((resolve) => {
+					resolveFactory = resolve;
+				}),
+		);
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+		const events: string[] = [];
+
+		daemon.subscribe(summary.id, (event) => events.push(event.type));
+		await daemon.enqueuePrompt(summary, workspace, "create an html file");
+		await daemon.stop(summary.id);
+
+		expect(daemon.getStatus(summary.id)).toBe("stopped");
+		expect(events).toEqual(["prompt_queued", "runtime_stopped"]);
+
+		resolveFactory?.({
+			prompt: async (text) => {
+				prompts.push(text);
+			},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {
+				stops.push("stop");
+			},
+			reload: async () => {},
+		});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+
+		expect(prompts).toEqual([]);
+		expect(stops).toEqual(["stop"]);
+		expect(daemon.hasRuntime(summary.id)).toBe(false);
+		expect(daemon.getStatus(summary.id)).toBe("stopped");
+		expect(events).toEqual(["prompt_queued", "runtime_stopped"]);
 	});
 
 	it("broadcasts runtime errors from enqueued background prompts", async () => {
@@ -146,6 +251,142 @@ describe("SessionDaemon", () => {
 		await new Promise((resolve) => setTimeout(resolve, 0));
 
 		expect(errors).toEqual(["provider failed"]);
+		expect(daemon.getStatus(summary.id)).toBe("error");
+	});
+
+	it("retries file creation prompts when the runtime does not call a workspace action tool", async () => {
+		const prompts: string[] = [];
+		const daemon = new SessionDaemon(async () => ({
+			prompt: async (text) => {
+				prompts.push(text);
+			},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {},
+			reload: async () => {},
+		}));
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+		const errors: string[] = [];
+
+		daemon.subscribe(summary.id, (event) => {
+			if (event.type === "runtime_error") errors.push(event.message);
+		});
+
+		await expect(
+			daemon.prompt(summary, workspace, "创建一个纯 HTML 单文件俄罗斯方块，保存为 tetris.html"),
+		).rejects.toThrow("Workspace action required");
+
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]?.startsWith(INTERNAL_WORKSPACE_ACTION_RETRY_PREFIX)).toBe(true);
+		expect(prompts[1]).toContain("Call write, edit, or artifacts now");
+		expect(errors).toEqual([
+			"Workspace action required, but the runtime completed without calling write, edit, or artifacts. No file or artifact was created.",
+		]);
+		expect(daemon.getStatus(summary.id)).toBe("error");
+	});
+
+	it("marks internal retry prompt_queued as visibility internal", async () => {
+		const prompts: string[] = [];
+		const promptQueuedVisibilities: Array<string> = [];
+		const daemon = new SessionDaemon(async () => ({
+			prompt: async (text) => {
+				prompts.push(text);
+			},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {},
+			reload: async () => {},
+		}));
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+
+		daemon.subscribe(summary.id, (event) => {
+			if (event.type === "prompt_queued") {
+				promptQueuedVisibilities.push(typeof event.visibility === "string" ? event.visibility : "");
+			}
+		});
+
+		await expect(
+			daemon.prompt(summary, workspace, "创建一个纯 HTML 单文件俄罗斯方块，保存为 tetris.html"),
+		).rejects.toThrow("Workspace action required");
+
+		expect(prompts).toHaveLength(2);
+		expect(promptQueuedVisibilities.at(0)).toBe("");
+		expect(promptQueuedVisibilities.at(1)).toBe("internal");
+		expect(daemon.getStatus(summary.id)).toBe("error");
+	});
+
+	it("accepts file creation prompts when a workspace action tool runs", async () => {
+		let emitAction: ((toolCallId: string) => void) | undefined;
+		const prompts: string[] = [];
+		const daemon = new SessionDaemon(async ({ emit }) => {
+			emitAction = (toolCallId: string) => {
+				emit({
+					type: "agent_event",
+					sessionId: "session-1",
+					event: {
+						type: "tool_execution_end",
+						toolCallId,
+						toolName: "write",
+						result: "Successfully wrote tetris.html",
+						isError: false,
+					},
+					status: "streaming",
+				});
+			};
+			return {
+				prompt: async (text) => {
+					prompts.push(text);
+					emitAction?.("tool-1");
+				},
+				setModel: async () => {},
+				abort: async () => {},
+				stop: async () => {},
+				reload: async () => {},
+			};
+		});
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+
+		await daemon.prompt(summary, workspace, "创建一个纯 HTML 单文件俄罗斯方块，保存为 tetris.html");
+
+		expect(prompts).toEqual(["创建一个纯 HTML 单文件俄罗斯方块，保存为 tetris.html"]);
+		expect(daemon.getStatus(summary.id)).toBe("idle");
+	});
+
+	it("retries file creation prompts when a workspace action tool fails", async () => {
+		const prompts: string[] = [];
+		const daemon = new SessionDaemon(async ({ emit }) => ({
+			prompt: async (text) => {
+				prompts.push(text);
+				emit({
+					type: "agent_event",
+					sessionId: "session-1",
+					event: {
+						type: "tool_execution_end",
+						toolCallId: `tool-${prompts.length}`,
+						toolName: "write",
+						result: "Permission denied",
+						isError: true,
+					},
+					status: "streaming",
+				});
+			},
+			setModel: async () => {},
+			abort: async () => {},
+			stop: async () => {},
+			reload: async () => {},
+		}));
+		const workspace = createWorkspace();
+		const summary = createSummary(workspace);
+
+		await expect(
+			daemon.prompt(summary, workspace, "创建一个纯 HTML 单文件俄罗斯方块，保存为 tetris.html"),
+		).rejects.toThrow("Workspace action required");
+
+		expect(prompts).toHaveLength(2);
+		expect(prompts[1]?.startsWith(INTERNAL_WORKSPACE_ACTION_RETRY_PREFIX)).toBe(true);
 		expect(daemon.getStatus(summary.id)).toBe("error");
 	});
 

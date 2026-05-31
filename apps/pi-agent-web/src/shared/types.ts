@@ -77,6 +77,24 @@ export interface PackageSummary {
 	repoUrl?: string;
 	reportUrl?: string;
 	risk: PackageRisk;
+	riskReason: string;
+}
+
+export type PackageCatalogSource = "live" | "memory-cache" | "disk-cache";
+
+export interface PackageCatalogMetadata {
+	source: PackageCatalogSource;
+	cached: boolean;
+	stale: boolean;
+	updatedAt?: string;
+	pageStart?: number;
+	pageEnd?: number;
+	totalCount?: number;
+}
+
+export interface PackageCatalogResponse {
+	packages: PackageSummary[];
+	catalog: PackageCatalogMetadata;
 }
 
 export interface InstalledPackage {
@@ -94,19 +112,37 @@ export interface InstalledPackage {
 }
 
 export interface PackageActionResult {
-	action: "install" | "remove" | "update" | "reload";
+	action: "install" | "remove" | "update" | "reload" | "enable" | "disable" | "cancel";
 	source?: string;
 	scope?: PackageScope;
 	removed?: boolean;
 	events: string[];
 }
 
+export type PackageJobAction = "install" | "remove" | "update";
+export type PackageJobStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
+
+export interface PackageJob {
+	id: string;
+	action: PackageJobAction;
+	source?: string;
+	scope?: PackageScope;
+	workspaceId?: string;
+	status: PackageJobStatus;
+	events: string[];
+	createdAt: string;
+	updatedAt: string;
+	error?: string;
+}
+
 export interface WorkbenchEvent {
 	id: string;
-	type: "message" | "tool" | "file" | "terminal" | "package" | "error";
+	type: "message" | "tool" | "file" | "terminal" | "artifact" | "package" | "plugin" | "error";
 	title: string;
 	detail: string;
 	createdAt: string;
+	workspaceId?: string;
+	sessionId?: string;
 }
 
 export type ExtensionUiRequestKind = "select" | "confirm" | "input" | "notify" | "status";
@@ -146,12 +182,18 @@ export interface SessionHistoryResponse {
 	model?: ModelSelection;
 	thinkingLevel: string;
 	status: SessionStatus;
+	interruptedPrompt?: string;
 }
 
 export interface PluginPanel {
 	id: string;
 	title: string;
 	placement: "workspace" | "session";
+	trustLevel: "trusted";
+	permissions: PluginPermission[];
+	rendering: "manifest";
+	description?: string;
+	links: PluginLink[];
 }
 
 export interface PluginAction {
@@ -159,11 +201,18 @@ export interface PluginAction {
 	title: string;
 	placement: "workspace" | "session";
 	trustLevel: "trusted";
+	permissions: PluginPermission[];
+	prompt?: string;
 }
 
 export interface PluginActionRequest {
 	workspaceId?: string;
 	sessionId?: string;
+}
+
+export interface PluginLink {
+	label: string;
+	url: string;
 }
 
 export interface PluginLabel {
@@ -180,9 +229,30 @@ export interface PluginManifest {
 	labels: PluginLabel[];
 }
 
+export interface PluginManifestDiagnostic {
+	directory: string;
+	manifestPath: string;
+	severity: "error";
+	message: string;
+}
+
+export interface PluginManifestResponse {
+	plugins: PluginManifest[];
+	diagnostics: PluginManifestDiagnostic[];
+}
+
+export type PluginPermission = "readWorkspace" | "readSession" | "runSessionPrompt" | "requestExtensionUi";
+
 export type DaemonEvent =
 	| { type: "runtime_started"; sessionId: string; status: SessionStatus }
-	| { type: "prompt_queued"; sessionId: string; prompt: string; status: SessionStatus }
+	| { type: "runtime_idle"; sessionId: string; status: "idle" }
+	| {
+			type: "prompt_queued";
+			sessionId: string;
+			prompt: string;
+			visibility?: "user" | "internal";
+			status: SessionStatus;
+	  }
 	| { type: "runtime_aborted"; sessionId: string; status: SessionStatus }
 	| { type: "runtime_stopped"; sessionId: string; status: SessionStatus }
 	| { type: "runtime_error"; sessionId: string; message: string; status: SessionStatus }

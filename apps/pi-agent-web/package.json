@@ -4,7 +4,11 @@
 	"private": true,
 	"type": "module",
 	"scripts": {
-		"check": "biome check --write --error-on-warnings . && tsc --noEmit && vitest run",
+		"build": "vite build",
+		"check": "biome check --write --error-on-warnings . && tsc --noEmit && vitest run && npm run check:browser-contract && npm run check:browser-e2e && npm run check:release-readiness",
+		"check:browser-contract": "node scripts/check-browser-contract.mjs",
+		"check:browser-e2e": "node scripts/check-browser-e2e.mjs",
+		"check:release-readiness": "node scripts/check-release-readiness.mjs",
 		"test": "vitest run",
 		"start": "tsx src/server/index.ts",
 		"dev:client": "vite --host 127.0.0.1 --port 8505",
@@ -20,6 +24,7 @@
 		"vitest": "^4.0.15"
 	},
 	"devDependencies": {
+		"@playwright/test": "^1.60.0",
 		"typescript": "^5.9.2"
 	}
 }

@@ -13,6 +13,18 @@ export function getArchivedSessionsFile(): string {
 	return join(getDataDir(), "archived-sessions.json");
 }
 
-export function getPackageAuditFile(): string {
-	return join(getDataDir(), "package-audit.jsonl");
+export function getSessionMetadataFile(): string {
+	return join(getDataDir(), "session-metadata.json");
+}
+
+export function getPackageJobsFile(): string {
+	return join(getDataDir(), "package-jobs.json");
+}
+
+export function getPackageCatalogCacheFile(): string {
+	return join(getDataDir(), "package-catalog-cache.json");
+}
+
+export function getWorkbenchEventsFile(): string {
+	return join(getDataDir(), "workbench-events.jsonl");
 }
