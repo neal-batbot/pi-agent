@@ -122,7 +122,31 @@ export const DRAGONCODE_GPT55_MODEL: Model<any> = {
 	},
 };
 
-export const AVAILABLE_MODELS: Model<any>[] = [DIFY_MODEL, DIFY_MCU_AGENT_V3_MODEL, DRAGONCODE_GPT55_MODEL];
+export const BARBOT_HARVEY_MODELS: Model<any>[] = [
+	{
+		...DRAGONCODE_GPT55_MODEL,
+		id: "gpt-5.3-codex",
+		name: "gpt-5.3-codex",
+		provider: "barbot-harvey",
+		baseUrl: "https://harveycodeai.com/v1",
+	},
+	{
+		...DRAGONCODE_GPT55_MODEL,
+		id: "gpt-5.2",
+		name: "gpt-5.2",
+		provider: "barbot-harvey",
+		baseUrl: "https://harveycodeai.com/v1",
+	},
+	{
+		...DRAGONCODE_GPT55_MODEL,
+		id: "gpt-5.4",
+		name: "gpt-5.4",
+		provider: "barbot-harvey",
+		baseUrl: "https://harveycodeai.com/v1",
+	},
+];
+
+export const AVAILABLE_MODELS: Model<any>[] = [DIFY_MODEL, DIFY_MCU_AGENT_V3_MODEL, ...BARBOT_HARVEY_MODELS];
 
 export function getDifyUserId(): string {
 	const existing = window.localStorage.getItem(DIFY_USER_STORAGE_KEY);

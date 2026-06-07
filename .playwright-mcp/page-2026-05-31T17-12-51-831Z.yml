@@ -1,0 +1,115 @@
+- generic [ref=e3]:
+  - complementary "Primary navigation" [ref=e4]:
+    - generic [ref=e5]: π
+    - button "S" [ref=e6] [cursor=pointer]
+    - button "P" [ref=e7] [cursor=pointer]
+    - button "A" [ref=e8] [cursor=pointer]
+    - button "R" [ref=e9] [cursor=pointer]
+  - complementary [ref=e10]:
+    - generic [ref=e11]:
+      - heading "Pi Agent Web" [level=1] [ref=e12]
+      - button "Reload" [ref=e13] [cursor=pointer]
+    - generic [ref=e14]:
+      - textbox "/path/to/project" [ref=e15]
+      - button "Add project" [ref=e16] [cursor=pointer]
+    - generic [ref=e17]:
+      - generic [ref=e18]:
+        - generic [ref=e19]:
+          - generic [ref=e20]: Projects
+          - generic [ref=e21]: "1"
+        - generic [ref=e22]:
+          - generic [ref=e23]:
+            - strong [ref=e24]: pi-agent
+            - generic [ref=e25]: project
+          - generic [ref=e26]: /Users/neal/Downloads/Projects/AI-agent-project/pi-agent
+          - button "Delete" [ref=e28] [cursor=pointer]
+      - generic [ref=e29]:
+        - generic [ref=e30]:
+          - generic [ref=e31]: Workspaces
+          - generic [ref=e32]: "1"
+        - button "pi-agent worktree main" [ref=e33] [cursor=pointer]:
+          - generic [ref=e34]:
+            - strong [ref=e35]: pi-agent
+            - generic [ref=e36]: worktree
+          - generic [ref=e37]: main
+      - generic [ref=e38]:
+        - generic [ref=e39]:
+          - generic [ref=e40]: Sessions
+          - generic [ref=e41]: "0"
+        - button "New session" [ref=e42] [cursor=pointer]
+  - generic [ref=e43]:
+    - generic [ref=e44]:
+      - generic [ref=e45]:
+        - heading "No session selected" [level=2] [ref=e46]
+        - generic [ref=e47]: /Users/neal/Downloads/Projects/AI-agent-project/pi-agent
+      - generic [ref=e48]:
+        - generic [ref=e49]: idle
+        - button "Workbench" [ref=e50] [cursor=pointer]
+        - button "Resume" [disabled] [ref=e51]
+        - button "Abort" [disabled] [ref=e52]
+        - button "Stop" [disabled] [ref=e53]
+    - generic [ref=e55]:
+      - heading "Loading session" [level=2] [ref=e56]
+      - generic [ref=e57]: Hydrating JSONL history.
+  - complementary [ref=e58]:
+    - generic [ref=e59]:
+      - heading "Agent Workbench" [level=2] [ref=e60]
+      - button "Close" [ref=e61] [cursor=pointer]
+    - generic [ref=e62]:
+      - button "Overview" [ref=e63] [cursor=pointer]
+      - button "Timeline" [ref=e64] [cursor=pointer]
+      - button "Diff" [ref=e65] [cursor=pointer]
+      - button "Term" [ref=e66] [cursor=pointer]
+      - button "Artifacts" [ref=e67] [cursor=pointer]
+      - button "Actions" [ref=e68] [cursor=pointer]
+      - button "Packages" [ref=e69] [cursor=pointer]
+    - generic [ref=e70]:
+      - generic [ref=e71]:
+        - heading "Session overview" [level=3] [ref=e72]
+        - generic [ref=e73]:
+          - generic [ref=e74]: Status
+          - generic [ref=e75]: none
+        - generic [ref=e76]:
+          - generic [ref=e77]: Model
+          - code [ref=e78]: anthropic/claude-3-5-haiku-20241022
+        - generic [ref=e79]:
+          - generic [ref=e80]: Changed files
+          - generic [ref=e81]: "0"
+        - generic [ref=e82]:
+          - generic [ref=e83]: Artifact events
+          - generic [ref=e84]: "0"
+        - generic [ref=e85]:
+          - generic [ref=e86]: Installed packages
+          - generic [ref=e87]: "0"
+        - generic [ref=e88]:
+          - generic [ref=e89]: Runtime resources
+          - generic [ref=e90]: "0"
+      - generic [ref=e91]:
+        - heading "Tools / Extensions" [level=3] [ref=e92]
+        - generic [ref=e93]:
+          - generic [ref=e94]:
+            - generic [ref=e95]: extensions
+            - generic [ref=e96]: "0"
+          - generic [ref=e98]: No extensions loaded.
+      - generic [ref=e99]:
+        - heading "Skills" [level=3] [ref=e100]
+        - generic [ref=e101]:
+          - generic [ref=e102]:
+            - generic [ref=e103]: skills
+            - generic [ref=e104]: "0"
+          - generic [ref=e106]: No skills loaded.
+      - generic [ref=e107]:
+        - heading "Agents / Commands" [level=3] [ref=e108]
+        - generic [ref=e109]:
+          - generic [ref=e110]:
+            - generic [ref=e111]: agents
+            - generic [ref=e112]: "0"
+          - generic [ref=e114]: No agents loaded.
+        - generic [ref=e115]:
+          - generic [ref=e116]:
+            - generic [ref=e117]: commands
+            - generic [ref=e118]: "0"
+          - generic [ref=e120]: No commands loaded.
+      - generic [ref=e121]:
+        - heading "Files" [level=3] [ref=e122]
+        - generic [ref=e123]: No files loaded.

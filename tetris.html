@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>俄罗斯方块</title>
+  <style>
+    :root {
+      --bg: #111827;
+      --panel: #1f2937;
+      --text: #f9fafb;
+      --muted: #9ca3af;
+      --grid: #374151;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+      background: radial-gradient(circle at top, #1f2937 0%, #0b1020 60%, #05070d 100%);
+      color: var(--text);
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      padding: 16px;
+    }
+
+    .wrap {
+      display: flex;
+      gap: 16px;
+      align-items: flex-start;
+    }
+
+    canvas {
+      background: #0b1220;
+      border: 2px solid #334155;
+      border-radius: 8px;
+      image-rendering: pixelated;
+      box-shadow: 0 10px 30px rgba(0,0,0,.35);
+    }
+
+    .panel {
+      width: 190px;
+      background: rgba(31,41,55,.85);
+      border: 1px solid #374151;
+      border-radius: 10px;
+      padding: 12px;
+      backdrop-filter: blur(6px);
+    }
+
+    .title {
+      margin: 0 0 10px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .row {
+      display: flex;
+      justify-content: space-between;
+      margin: 8px 0;
+      color: var(--muted);
+      font-size: 14px;
+    }
+
+    .row b {
+      color: var(--text);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .help {
+      margin-top: 12px;
+      font-size: 12px;
+      line-height: 1.6;
+      color: #d1d5db;
+      border-top: 1px dashed #4b5563;
+      padding-top: 10px;
+    }
+
+    button {
+      width: 100%;
+      margin-top: 10px;
+      padding: 8px 10px;
+      border: 1px solid #4b5563;
+      background: #111827;
+      color: #f3f4f6;
+      border-radius: 8px;
+      cursor: pointer;
+    }
+
+    button:hover { background: #0b1220; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <canvas id="game" width="300" height="600"></canvas>
+
+    <div class="panel">
+      <h1 class="title">俄罗斯方块</h1>
+      <div class="row"><span>得分</span><b id="score">0</b></div>
+      <div class="row"><span>消行</span><b id="lines">0</b></div>
+      <div class="row"><span>等级</span><b id="level">1</b></div>
+      <button id="restart">重新开始 (R)</button>
+      <div class="help">
+        ← →：移动<br />
+        ↓：加速下落<br />
+        ↑ / X：旋转<br />
+        空格：硬降<br />
+        P：暂停/继续<br />
+        R：重开
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const COLS = 10;
+    const ROWS = 20;
+    const BLOCK = 30;
+
+    const canvas = document.getElementById('game');
+    const ctx = canvas.getContext('2d');
+
+    const scoreEl = document.getElementById('score');
+    const linesEl = document.getElementById('lines');
+    const levelEl = document.getElementById('level');
+    const restartBtn = document.getElementById('restart');
+
+    const COLORS = [
+      null,
+      '#22d3ee',
+      '#60a5fa',
+      '#f59e0b',
+      '#facc15',
+      '#4ade80',
+      '#a78bfa',
+      '#f87171'
+    ];
+
+    const SHAPES = [
+      [],
+      [[1,1,1,1]],                 // I
+      [[2,0,0],[2,2,2]],           // J
+      [[0,0,3],[3,3,3]],           // L
+      [[4,4],[4,4]],               // O
+      [[0,5,5],[5,5,0]],           // S
+      [[0,6,0],[6,6,6]],           // T
+      [[7,7,0],[0,7,7]]            // Z
+    ];
+
+    const state = {
+      arena: createMatrix(COLS, ROWS),
+      player: { pos: {x: 0, y: 0}, matrix: null },
+      score: 0,
+      lines: 0,
+      level: 1,
+      dropCounter: 0,
+      dropInterval: 1000,
+      lastTime: 0,
+      gameOver: false,
+      paused: false,
+    };
+
+    function createMatrix(w, h) {
+      return Array.from({ length: h }, () => Array(w).fill(0));
+    }
+
+    function collide(arena, player) {
+      const [m, o] = [player.matrix, player.pos];
+      for (let y = 0; y < m.length; y++) {
+        for (let x = 0; x < m[y].length; x++) {
+          if (m[y][x] !== 0 &&
+            (arena[y + o.y] && arena[y + o.y][x + o.x]) !== 0) {
+            return true;
+          }
+        }
+      }
+      return false;
+    }
+
+    function merge(arena, player) {
+      player.matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+          if (value !== 0) {
+            arena[y + player.pos.y][x + player.pos.x] = value;
+          }
+        });
+      });
+    }
+
+    function rotate(matrix, dir) {
+      for (let y = 0; y < matrix.length; y++) {
+        for (let x = 0; x < y; x++) {
+          [matrix[x][y], matrix[y][x]] = [matrix[y][x], matrix[x][y]];
+        }
+      }
+      if (dir > 0) matrix.forEach(row => row.reverse());
+      else matrix.reverse();
+    }
+
+    function playerRotate(dir) {
+      const pos = state.player.pos.x;
+      let offset = 1;
+      rotate(state.player.matrix, dir);
+      while (collide(state.arena, state.player)) {
+        state.player.pos.x += offset;
+        offset = -(offset + (offset > 0 ? 1 : -1));
+        if (offset > state.player.matrix[0].length) {
+          rotate(state.player.matrix, -dir);
+          state.player.pos.x = pos;
+          return;
+        }
+      }
+    }
+
+    function playerMove(offset) {
+      state.player.pos.x += offset;
+      if (collide(state.arena, state.player)) {
+        state.player.pos.x -= offset;
+      }
+    }
+
+    function playerDrop() {
+      state.player.pos.y++;
+      if (collide(state.arena, state.player)) {
+        state.player.pos.y--;
+        merge(state.arena, state.player);
+        arenaSweep();
+        playerReset();
+      }
+      state.dropCounter = 0;
+    }
+
+    function hardDrop() {
+      while (!collide(state.arena, state.player)) {
+        state.player.pos.y++;
+      }
+      state.player.pos.y--;
+      merge(state.arena, state.player);
+      arenaSweep();
+      playerReset();
+      state.dropCounter = 0;
+    }
+
+    function arenaSweep() {
+      let rowCount = 1;
+      let cleared = 0;
+      outer: for (let y = state.arena.length - 1; y >= 0; y--) {
+        for (let x = 0; x < state.arena[y].length; x++) {
+          if (state.arena[y][x] === 0) continue outer;
+        }
+        const row = state.arena.splice(y, 1)[0].fill(0);
+        state.arena.unshift(row);
+        y++;
+        state.score += rowCount * 100;
+        rowCount *= 2;
+        cleared++;
+      }
+
+      if (cleared > 0) {
+        state.lines += cleared;
+        state.level = Math.floor(state.lines / 10) + 1;
+        state.dropInterval = Math.max(120, 1000 - (state.level - 1) * 80);
+        updateHUD();
+      }
+    }
+
+    function playerReset() {
+      const type = (Math.random() * 7 | 0) + 1;
+      state.player.matrix = SHAPES[type].map(r => [...r]);
+      state.player.pos.y = 0;
+      state.player.pos.x = (COLS / 2 | 0) - (state.player.matrix[0].length / 2 | 0);
+
+      if (collide(state.arena, state.player)) {
+        state.gameOver = true;
+      }
+    }
+
+    function drawMatrix(matrix, offset) {
+      matrix.forEach((row, y) => {
+        row.forEach((value, x) => {
+          if (value !== 0) {
+            ctx.fillStyle = COLORS[value];
+            ctx.fillRect((x + offset.x) * BLOCK, (y + offset.y) * BLOCK, BLOCK, BLOCK);
+
+            ctx.strokeStyle = 'rgba(255,255,255,.15)';
+            ctx.strokeRect((x + offset.x) * BLOCK, (y + offset.y) * BLOCK, BLOCK, BLOCK);
+          }
+        });
+      });
+    }
+
+    function drawGrid() {
+      ctx.strokeStyle = 'rgba(148,163,184,.12)';
+      for (let x = 0; x <= COLS; x++) {
+        ctx.beginPath();
+        ctx.moveTo(x * BLOCK, 0);
+        ctx.lineTo(x * BLOCK, ROWS * BLOCK);
+        ctx.stroke();
+      }
+      for (let y = 0; y <= ROWS; y++) {
+        ctx.beginPath();
+        ctx.moveTo(0, y * BLOCK);
+        ctx.lineTo(COLS * BLOCK, y * BLOCK);
+        ctx.stroke();
+      }
+    }
+
+    function drawOverlay(text) {
+      ctx.fillStyle = 'rgba(0,0,0,.55)';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = '#fff';
+      ctx.font = 'bold 40px system-ui';
+      ctx.textAlign = 'center';
+      ctx.fillText(text, canvas.width / 2, canvas.height / 2);
+      ctx.textAlign = 'start';
+    }
+
+    function draw() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      drawGrid();
+      drawMatrix(state.arena, { x: 0, y: 0 });
+      drawMatrix(state.player.matrix, state.player.pos);
+
+      if (state.paused) drawOverlay('暂停');
+      if (state.gameOver) drawOverlay('游戏结束');
+    }
+
+    function updateHUD() {
+      scoreEl.textContent = String(state.score);
+      linesEl.textContent = String(state.lines);
+      levelEl.textContent = String(state.level);
+    }
+
+    function resetGame() {
+      state.arena = createMatrix(COLS, ROWS);
+      state.score = 0;
+      state.lines = 0;
+      state.level = 1;
+      state.dropInterval = 1000;
+      state.dropCounter = 0;
+      state.gameOver = false;
+      state.paused = false;
+      playerReset();
+      updateHUD();
+    }
+
+    function update(time = 0) {
+      const deltaTime = time - state.lastTime;
+      state.lastTime = time;
+
+      if (!state.paused && !state.gameOver) {
+        state.dropCounter += deltaTime;
+        if (state.dropCounter > state.dropInterval) {
+          playerDrop();
+        }
+      }
+
+      draw();
+      requestAnimationFrame(update);
+    }
+
+    document.addEventListener('keydown', (e) => {
+      const k = e.key.toLowerCase();
+      if (['arrowleft','arrowright','arrowdown','arrowup',' ','x','p','r'].includes(k) || e.key === ' ') {
+        e.preventDefault();
+      }
+
+      if (k === 'r') return resetGame();
+      if (k === 'p') {
+        if (!state.gameOver) state.paused = !state.paused;
+        return;
+      }
+      if (state.paused || state.gameOver) return;
+
+      if (e.key === 'ArrowLeft') playerMove(-1);
+      else if (e.key === 'ArrowRight') playerMove(1);
+      else if (e.key === 'ArrowDown') playerDrop();
+      else if (e.key === 'ArrowUp' || k === 'x') playerRotate(1);
+      else if (e.key === ' ') hardDrop();
+    });
+
+    restartBtn.addEventListener('click', resetGame);
+
+    resetGame();
+    update();
+  </script>
+</body>
+</html>

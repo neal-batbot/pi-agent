@@ -34,7 +34,7 @@ interface BarbotApiResponse<T> {
 }
 
 export function resolveBarbotConfigFromEnv(env: NodeJS.ProcessEnv = process.env): BarbotConfig | undefined {
-	const baseUrl = env.BARBOT_BASE_URL;
+	const baseUrl = env.BARBOT_BASE_URL || env.BARBOT_URL;
 	const apiKey = env.BARBOT_API_KEY;
 	if (!baseUrl || !apiKey) {
 		return undefined;
@@ -43,7 +43,7 @@ export function resolveBarbotConfigFromEnv(env: NodeJS.ProcessEnv = process.env)
 	return {
 		baseUrl,
 		apiKey,
-		productCode: env.BARBOT_PRODUCT_CODE || "cli_agent",
+		productCode: env.BARBOT_PRODUCT_CODE || env.BARBOT_PRODUCT || "cli_agent",
 	};
 }
 

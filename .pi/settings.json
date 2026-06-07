@@ -1,5 +1,6 @@
 {
   "packages": [
-    "npm:pi-subagents"
+    "npm:pi-subagents",
+    "npm:@blackbelt-technology/pi-dashboard-plugin-skill"
   ]
 }
