@@ -199,6 +199,7 @@ try {
 	await page.getByRole("dialog", { name: "Choose runtime mode" }).waitFor({ state: "detached", timeout: 5_000 });
 	await page.getByRole("button", { name: /gpt-5\.3-codex/ }).click();
 	await page.getByText("Select Model").waitFor({ timeout: 5_000 });
+	await assertModelSelectorDialogContract(page);
 	await page.getByPlaceholder("Search models...").fill("gpt-5.2-codex");
 	await page.locator("[data-model-item]").filter({ hasText: "gpt-5.2-codex" }).first().click();
 	await waitFor(() => fixture.modelSelections.length === 1, "model selection request");
@@ -1912,6 +1913,48 @@ async function assertWorkbenchAvoidsChatInput(page) {
 	}
 	if (metrics.workbench.background !== "rgb(5, 5, 5)") {
 		throw new Error(`Workbench drawer must use the Chat LangChain panel plane, got ${JSON.stringify(metrics.workbench)}`);
+	}
+}
+
+// The app skins the body-mounted packages/web-ui model dialog by injecting
+// document-level CSS that targets mini-lit's internal wrapper structure
+// (agent-model-selector > .fixed.inset-0 > .fixed). That DOM shape is not a
+// public API: if a mini-lit/web-ui upgrade changes it, the skin silently
+// stops applying and the dialog renders unstyled behind the shell. This
+// contract fails loudly instead.
+async function assertModelSelectorDialogContract(page) {
+	const metrics = await page.evaluate(() => {
+		const selector = document.querySelector("agent-model-selector");
+		if (!selector) throw new Error("Expected a body-mounted agent-model-selector");
+		const overlay = selector.querySelector(":scope > .fixed.inset-0");
+		const panel = overlay?.querySelector(":scope > .fixed");
+		if (!overlay || !panel) return { domShape: "drifted" };
+		const overlayStyle = getComputedStyle(overlay);
+		const panelStyle = getComputedStyle(panel);
+		return {
+			domShape: "expected",
+			overlayPosition: overlayStyle.position,
+			overlayZIndex: overlayStyle.zIndex,
+			panelPosition: panelStyle.position,
+			panelZIndex: panelStyle.zIndex,
+			panelRadius: panelStyle.borderRadius,
+			panelBackground: panelStyle.backgroundColor,
+		};
+	});
+	if (metrics.domShape !== "expected") {
+		throw new Error(
+			"mini-lit model dialog DOM drifted: expected agent-model-selector > .fixed.inset-0 > .fixed; update ensureWebUiDialogStyles() in src/client/app.ts to match the new structure",
+		);
+	}
+	if (
+		metrics.overlayPosition !== "fixed" ||
+		metrics.overlayZIndex !== "2147483000" ||
+		metrics.panelPosition !== "fixed" ||
+		metrics.panelZIndex !== "2147483001" ||
+		metrics.panelRadius !== "16px" ||
+		metrics.panelBackground !== "rgb(5, 5, 5)"
+	) {
+		throw new Error(`Model dialog skin stopped applying over mini-lit internals: ${JSON.stringify(metrics)}`);
 	}
 }
 
