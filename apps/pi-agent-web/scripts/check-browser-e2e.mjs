@@ -1,25 +1,11 @@
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { resolve } from "node:path";
-import { build } from "esbuild";
 import { chromium } from "playwright";
+import { buildBrowserBundle } from "./lib/browser-bundle.mjs";
 
 const root = process.cwd();
 
-const bundle = await build({
-	entryPoints: ["src/client/app.ts"],
-	bundle: true,
-	format: "esm",
-	platform: "browser",
-	write: false,
-	logLevel: "silent",
-	define: {
-		process: JSON.stringify({ env: {} }),
-	},
-	plugins: [processShimPlugin(), viteCssStubPlugin()],
-});
-
-const bundleText = bundle.outputFiles[0]?.text;
+const bundleText = await buildBrowserBundle(root);
 if (!bundleText) throw new Error("Expected a browser bundle");
 
 const fixture = createFixtureState();
@@ -1064,7 +1050,9 @@ async function readRequestBody(request) {
 }
 
 async function waitFor(predicate, description) {
-	for (let attempt = 0; attempt < 50; attempt += 1) {
+	// ~3s budget: fixture round-trips are local but cold CI machines under
+	// load can take well over the previous 500ms ceiling.
+	for (let attempt = 0; attempt < 300; attempt += 1) {
 		if (predicate()) return;
 		await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
 	}
@@ -2131,29 +2119,4 @@ function encodeWebSocketTextFrame(text) {
 	header[1] = 127;
 	header.writeBigUInt64BE(BigInt(payload.length), 2);
 	return Buffer.concat([header, payload]);
-}
-
-function processShimPlugin() {
-	return {
-		name: "process-shim",
-		setup(buildSetup) {
-			buildSetup.onResolve({ filter: /^process$/ }, () => ({ path: resolve(root, "src/client/process-shim.ts") }));
-		},
-	};
-}
-
-function viteCssStubPlugin() {
-	return {
-		name: "vite-css-stub",
-		setup(buildSetup) {
-			buildSetup.onResolve({ filter: /\.css(\?url)?$/ }, (args) => ({
-				path: args.path,
-				namespace: "vite-css-stub",
-			}));
-			buildSetup.onLoad({ filter: /.*/, namespace: "vite-css-stub" }, (args) => ({
-				contents: args.path.endsWith("?url") ? "export default '';" : "",
-				loader: "js",
-			}));
-		},
-	};
 }

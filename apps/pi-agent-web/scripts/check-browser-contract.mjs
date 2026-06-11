@@ -1,23 +1,10 @@
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { build } from "esbuild";
+import { buildBrowserBundle } from "./lib/browser-bundle.mjs";
 
 const root = process.cwd();
 
-const bundle = await build({
-	entryPoints: ["src/client/app.ts"],
-	bundle: true,
-	format: "esm",
-	platform: "browser",
-	write: false,
-	logLevel: "silent",
-	define: {
-		process: JSON.stringify({ env: {} }),
-	},
-	plugins: [processShimPlugin(), viteCssStubPlugin()],
-});
-
-const bundleText = bundle.outputFiles[0]?.text ?? "";
+const bundleText = await buildBrowserBundle(root);
 // NOTE: the haystack must only contain real app sources. Including test/check
 // scripts here would make contract entries self-referential (asserting that a
 // check script still contains its own strings), which inflates the check count
@@ -193,31 +180,4 @@ console.log(`Pi Agent Web browser contract smoke passed (${contracts.length} che
 async function readSources(paths) {
 	const sources = await Promise.all(paths.map((path) => readFile(resolve(root, path), "utf8")));
 	return sources.join("\n");
-}
-
-function processShimPlugin() {
-	return {
-		name: "process-shim",
-		setup(buildSetup) {
-			buildSetup.onResolve({ filter: /^process$/ }, () => ({
-				path: resolve(root, "src/client/process-shim.ts"),
-			}));
-		},
-	};
-}
-
-function viteCssStubPlugin() {
-	return {
-		name: "vite-css-stub",
-		setup(buildSetup) {
-			buildSetup.onResolve({ filter: /\.css(\?url)?$/ }, (args) => ({
-				path: args.path,
-				namespace: "vite-css-stub",
-			}));
-			buildSetup.onLoad({ filter: /.*/, namespace: "vite-css-stub" }, (args) => ({
-				contents: args.path.endsWith("?url") ? "export default '';" : "",
-				loader: "js",
-			}));
-		},
-	};
 }
