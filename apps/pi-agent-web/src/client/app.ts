@@ -147,20 +147,86 @@ function initializeWebUiStorage(): void {
 
 initializeWebUiStorage();
 
+const SIDEBAR_COLLAPSED_STORAGE_KEY = "pi-agent-web:sidebar-collapsed";
+const MOBILE_SIDEBAR_OPEN_STORAGE_KEY = "pi-agent-web:mobile-sidebar-open";
+const MOBILE_SIDEBAR_QUERY = "(max-width: 720px)";
+const WEB_UI_DIALOG_STYLE_ID = "pi-agent-web-web-ui-dialog-styles";
+
+function isMobileShellViewport(): boolean {
+	return window.matchMedia(MOBILE_SIDEBAR_QUERY).matches;
+}
+
+function readSidebarCollapsedPreference(): boolean {
+	if (isMobileShellViewport()) {
+		return window.localStorage.getItem(MOBILE_SIDEBAR_OPEN_STORAGE_KEY) !== "true";
+	}
+	return window.localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === "true";
+}
+
+function writeSidebarCollapsedPreference(collapsed: boolean): void {
+	if (isMobileShellViewport()) {
+		window.localStorage.setItem(MOBILE_SIDEBAR_OPEN_STORAGE_KEY, collapsed ? "false" : "true");
+		return;
+	}
+	window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, collapsed ? "true" : "false");
+}
+
+function isEditableElement(target: EventTarget | null): boolean {
+	if (!(target instanceof HTMLElement)) return false;
+	return target.isContentEditable;
+}
+
+function ensureWebUiDialogStyles(): void {
+	if (document.getElementById(WEB_UI_DIALOG_STYLE_ID)) return;
+	const style = document.createElement("style");
+	style.id = WEB_UI_DIALOG_STYLE_ID;
+	style.textContent = `
+agent-model-selector {
+	position: relative;
+	z-index: 2147483000;
+	color: #f0f0f0;
+	font: 14px/1.43 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+agent-model-selector > .fixed.inset-0 {
+	position: fixed;
+	inset: 0;
+	z-index: 2147483000;
+	background: color-mix(in oklch, #000 52%, transparent);
+	backdrop-filter: blur(4px);
+}
+
+agent-model-selector > .fixed.inset-0 > .fixed {
+	position: fixed;
+	z-index: 2147483001;
+	overflow: hidden;
+	border: 1px solid color-mix(in oklch, #f0f0f0 12%, transparent);
+	border-radius: 16px;
+	background: #050505;
+	box-shadow:
+		0 0 0 1px color-mix(in oklch, #000 36%, transparent),
+		0 24px 70px color-mix(in oklch, #000 58%, transparent);
+}
+`;
+	document.head.appendChild(style);
+}
+
 class PiAgentWebApp extends LitElement {
 	static styles = css`
 		:host {
-			--bg: #f8f7f2;
-			--panel: #fbfaf7;
-			--surface: #fffdf9;
-			--border: #dfddd4;
-			--border-strong: #cbc8bc;
-			--text: #1f241f;
-			--muted-text: #687166;
-			--faint: #8d9388;
-			--brand: #28533c;
-			--brand-soft: #e7efe6;
-			--danger: #9b2f24;
+			--bg: #030303;
+			--panel: #050505;
+			--surface: #060606;
+			--surface-soft: #111111;
+			--border: #202020;
+			--border-strong: #343434;
+			--text: #f0f0f0;
+			--muted-text: #a0a0a0;
+			--faint: #737373;
+			--brand: #8fded4;
+			--brand-soft: #092121;
+			--danger: #ff8a7a;
+			--shadow: 0 18px 50px color-mix(in oklch, #000 34%, transparent);
 			--background: var(--bg);
 			--foreground: var(--text);
 			--card: var(--surface);
@@ -168,27 +234,29 @@ class PiAgentWebApp extends LitElement {
 			--popover: var(--surface);
 			--popover-foreground: var(--text);
 			--primary: var(--brand);
-			--primary-foreground: #ffffff;
-			--secondary: #efeee8;
+			--primary-foreground: #031210;
+			--secondary: #171717;
 			--secondary-foreground: var(--text);
-			--muted: #efeee8;
+			--muted: #171717;
 			--muted-foreground: var(--muted-text);
-			--accent: #eef3ec;
+			--accent: #151515;
 			--accent-foreground: var(--brand);
 			--destructive: var(--danger);
-			--destructive-foreground: #ffffff;
+			--destructive-foreground: #050505;
 			--input: var(--border-strong);
-			--ring: color-mix(in oklch, var(--brand) 44%, white);
+			--ring: color-mix(in oklch, var(--text) 44%, transparent);
 			display: block;
 			height: 100vh;
 			background: var(--bg);
 			color: var(--text);
-			font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+			font: 14px/1.43 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+			-webkit-font-smoothing: antialiased;
+			text-rendering: geometricPrecision;
 		}
 
 		.shell {
 			display: grid;
-			grid-template-columns: 52px minmax(260px, 310px) minmax(0, 1fr);
+			grid-template-columns: 224px minmax(0, 1fr);
 			height: 100%;
 			min-width: 0;
 			min-height: 0;
@@ -196,38 +264,37 @@ class PiAgentWebApp extends LitElement {
 		}
 
 		.shell.workbench-open {
-			grid-template-columns: 52px minmax(260px, 310px) minmax(0, 1fr) minmax(360px, 420px);
+			grid-template-columns: 224px minmax(0, 1fr);
 		}
 
-		.rail,
+		.shell.sidebar-collapsed,
+		.shell.sidebar-collapsed.workbench-open {
+			grid-template-columns: 64px minmax(0, 1fr);
+		}
+
+		.shell.sidebar-collapsed .sidebar {
+			display: flex;
+			width: 64px;
+		}
+
+		.shell.sidebar-collapsed .sidebar > .header {
+			justify-content: center;
+			padding: 13px 14px;
+		}
+
+		.shell.sidebar-collapsed .sidebar .chat-title,
+		.shell.sidebar-collapsed .sidebar .sidebar-refresh,
+		.shell.sidebar-collapsed .sidebar .thread-search,
+		.shell.sidebar-collapsed .sidebar .project-form,
+		.shell.sidebar-collapsed .sidebar .nav-stack,
+		.shell.sidebar-collapsed .sidebar .sidebar-links {
+			display: none;
+		}
+
 		.sidebar,
 		.workbench {
 			min-width: 0;
 			background: var(--panel);
-		}
-
-		.rail {
-			display: flex;
-			flex-direction: column;
-			align-items: center;
-			gap: 8px;
-			padding: 10px 6px;
-			border-right: 1px solid var(--border);
-		}
-
-		.logo,
-		.rail-button {
-			display: grid;
-			width: 34px;
-			height: 34px;
-			place-items: center;
-			border-radius: 8px;
-			font-weight: 760;
-		}
-
-		.logo {
-			background: var(--brand);
-			color: white;
 		}
 
 		button,
@@ -238,7 +305,7 @@ class PiAgentWebApp extends LitElement {
 
 		button {
 			border: 1px solid var(--border-strong);
-			border-radius: 8px;
+			border-radius: 10px;
 			background: var(--surface);
 			color: var(--text);
 			padding: 7px 10px;
@@ -246,7 +313,15 @@ class PiAgentWebApp extends LitElement {
 		}
 
 		button:hover:not(:disabled) {
-			background: color-mix(in oklch, var(--text) 5%, var(--surface));
+			background: color-mix(in oklch, var(--text) 9%, transparent);
+		}
+
+		button:focus-visible,
+		input:focus-visible,
+		select:focus-visible,
+		a:focus-visible {
+			outline: 2px solid var(--ring);
+			outline-offset: 2px;
 		}
 
 		button:disabled {
@@ -257,18 +332,12 @@ class PiAgentWebApp extends LitElement {
 		button.primary {
 			background: var(--brand);
 			border-color: var(--brand);
-			color: white;
+			color: var(--surface);
 		}
 
-		button.ghost,
-		.rail-button {
+		button.ghost {
 			border-color: transparent;
 			background: transparent;
-		}
-
-		.rail-button.active,
-		.rail-button:hover {
-			background: color-mix(in oklch, var(--text) 7%, transparent);
 		}
 
 		input,
@@ -283,20 +352,22 @@ class PiAgentWebApp extends LitElement {
 		}
 
 		.sidebar {
-			display: grid;
-			grid-template-rows: 50px auto 1fr;
+			display: flex;
+			box-sizing: border-box;
+			flex-direction: column;
 			border-right: 1px solid var(--border);
 			overflow: hidden;
 		}
 
 		.header {
+			position: relative;
 			display: flex;
 			align-items: center;
 			justify-content: space-between;
 			gap: 10px;
-			height: 50px;
+			min-height: 64px;
 			box-sizing: border-box;
-			padding: 0 14px;
+			padding: 13px 12px;
 			border-bottom: 1px solid var(--border);
 		}
 
@@ -304,58 +375,488 @@ class PiAgentWebApp extends LitElement {
 		h2,
 		h3 {
 			margin: 0;
-			font-size: 13px;
+			font-size: 14px;
 			font-weight: 700;
 			letter-spacing: 0;
 		}
 
+		.sidebar > .header h1 {
+			font-size: 12px;
+			font-weight: 600;
+			letter-spacing: 0.6px;
+			line-height: 16px;
+			text-transform: uppercase;
+		}
+
+		.sidebar > .header .sidebar-toggle,
+		.sidebar > .header .chat-title {
+			transform: translateY(-1px);
+		}
+
+		.sidebar > .header .sidebar-toggle {
+			width: 36px;
+			height: 36px;
+		}
+
+		.sidebar-refresh {
+			position: absolute;
+			top: 16px;
+			left: 54px;
+			display: grid;
+			width: 32px;
+			height: 32px;
+			place-items: center;
+			border: 0;
+			border-radius: 10px;
+			background: transparent;
+			color: var(--muted-text);
+			cursor: pointer;
+			opacity: 0;
+			pointer-events: none;
+			padding: 0;
+			transition: opacity 120ms ease;
+		}
+
+		.refresh-mark {
+			position: relative;
+			box-sizing: border-box;
+			width: 15px;
+			height: 15px;
+			border: 1.5px solid currentColor;
+			border-right-color: transparent;
+			border-radius: 999px;
+		}
+
+		.refresh-mark::after {
+			position: absolute;
+			top: -2px;
+			right: -1px;
+			width: 5px;
+			height: 5px;
+			border-top: 1.5px solid currentColor;
+			border-right: 1.5px solid currentColor;
+			content: "";
+			transform: rotate(10deg);
+		}
+
+		.sidebar > .header:hover .sidebar-refresh,
+		.sidebar-refresh:focus-visible {
+			opacity: 1;
+			pointer-events: auto;
+		}
+
+		.sidebar-refresh:hover {
+			background: color-mix(in oklch, var(--text) 5%, transparent);
+			color: var(--text);
+		}
+
 		.project-form {
 			display: grid;
-			gap: 8px;
-			padding: 10px;
+			gap: 7px;
+			padding: 10px 12px;
 			border-bottom: 1px solid var(--border);
 		}
 
-		.nav-stack,
-		.workbench-body {
-			min-height: 0;
-			overflow: auto;
-		}
-
-		.nav-stack {
+		.connector-title {
 			display: flex;
-			flex-direction: column;
-			gap: 12px;
-			padding: 12px 10px;
-		}
-
-		.section {
-			display: grid;
-			gap: 5px;
-		}
-
-		.section-title {
-			display: flex;
+			align-items: center;
 			justify-content: space-between;
-			padding: 5px 7px 3px;
+			gap: 8px;
+			padding: 0 2px;
 			color: var(--faint);
 			font-size: 11px;
 			font-weight: 760;
 			text-transform: uppercase;
 		}
 
+		.project-form input {
+			border-color: transparent;
+			background: color-mix(in oklch, var(--text) 3.5%, var(--surface));
+		}
+
+		.project-form .inline-actions {
+			justify-content: flex-start;
+		}
+
+		.project-form .inline-actions button {
+			height: 30px;
+			border-color: transparent;
+			background: transparent;
+			color: var(--muted-text);
+		}
+
+		.project-form .inline-actions button:first-child {
+			border-color: var(--border);
+			background: var(--surface);
+			color: var(--text);
+		}
+
+		.thread-search {
+			position: relative;
+			padding: 8px 12px;
+		}
+
+		.thread-search input {
+			height: 40px;
+			padding-right: 50px;
+			padding-left: 34px;
+			border-color: color-mix(in oklch, var(--text) 13%, transparent);
+			background: color-mix(in oklch, var(--text) 4%, var(--surface));
+			font-size: 14px;
+		}
+
+		.thread-search input::-webkit-search-cancel-button {
+			appearance: none;
+		}
+
+		.search-mark {
+			position: absolute;
+			top: 20px;
+			left: 24px;
+			z-index: 1;
+			display: block;
+			width: 16px;
+			height: 16px;
+			color: var(--muted-text);
+		}
+
+		.search-mark::before {
+			position: absolute;
+			top: 2px;
+			left: 2px;
+			width: 8px;
+			height: 8px;
+			border: 1.6px solid currentColor;
+			border-radius: 999px;
+			content: "";
+		}
+
+		.search-mark::after {
+			position: absolute;
+			top: 10px;
+			left: 10px;
+			width: 6px;
+			height: 1.6px;
+			border-radius: 999px;
+			background: currentColor;
+			content: "";
+			transform: rotate(45deg);
+			transform-origin: left center;
+		}
+
+		.clear-search {
+			position: absolute;
+			top: 14px;
+			right: 17px;
+			height: 28px;
+			border: 0;
+			background: transparent;
+			color: var(--muted-text);
+			font-size: 11px;
+			padding: 0 7px;
+		}
+
+		.clear-search:hover {
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+			color: var(--text);
+		}
+
+		.nav-stack,
+		.workbench-body {
+			min-height: 0;
+			overflow: auto;
+			scrollbar-color: color-mix(in oklch, var(--text) 18%, transparent) transparent;
+			scrollbar-width: thin;
+		}
+
+		.nav-stack::-webkit-scrollbar,
+		.workbench-body::-webkit-scrollbar,
+		.tabs::-webkit-scrollbar,
+		.diff-body::-webkit-scrollbar,
+		.terminal-body::-webkit-scrollbar {
+			width: 8px;
+			height: 8px;
+		}
+
+		.nav-stack::-webkit-scrollbar-thumb,
+		.workbench-body::-webkit-scrollbar-thumb,
+		.tabs::-webkit-scrollbar-thumb,
+		.diff-body::-webkit-scrollbar-thumb,
+		.terminal-body::-webkit-scrollbar-thumb {
+			border: 2px solid transparent;
+			border-radius: 999px;
+			background: color-mix(in oklch, var(--text) 18%, transparent);
+			background-clip: padding-box;
+		}
+
+		.nav-stack::-webkit-scrollbar-track,
+		.workbench-body::-webkit-scrollbar-track,
+		.tabs::-webkit-scrollbar-track,
+		.diff-body::-webkit-scrollbar-track,
+		.terminal-body::-webkit-scrollbar-track {
+			background: transparent;
+		}
+
+		.nav-stack {
+			position: relative;
+			display: flex;
+			flex-direction: column;
+			flex: 1 1 0;
+			gap: 12px;
+			padding: 8px 12px 58px;
+			box-shadow: 0 1px 0 var(--panel);
+			mask-image: linear-gradient(to bottom, #000 calc(100% - 34px), transparent);
+			overscroll-behavior: contain;
+			scrollbar-width: none;
+		}
+
+		.nav-stack::-webkit-scrollbar {
+			width: 0;
+			height: 0;
+		}
+
+		.section {
+			display: grid;
+			gap: 2px;
+		}
+
+		.section-title {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			padding: 5px 8px 3px;
+			color: var(--faint);
+			font-size: 11px;
+			font-weight: 760;
+			text-transform: uppercase;
+		}
+
+		.section-meta {
+			display: inline-flex;
+			align-items: center;
+			gap: 6px;
+		}
+
+		.section-action {
+			display: grid;
+			width: 20px;
+			height: 20px;
+			place-items: center;
+			border: 0;
+			border-radius: 7px;
+			background: transparent;
+			color: var(--muted-text);
+			padding: 0;
+			font-size: 13px;
+			line-height: 1;
+		}
+
+		.section-action:hover {
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+			color: var(--text);
+		}
+
 		.item {
 			display: grid;
-			gap: 3px;
+			box-sizing: border-box;
+			gap: 1px;
 			width: 100%;
 			text-align: left;
 			border-color: transparent;
 			background: transparent;
-			padding: 8px 9px;
+			padding: 5px 4px;
+			border-radius: 8px;
 		}
 
 		.item.active {
-			background: var(--brand-soft);
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+		}
+
+		.thread-item {
+			min-height: 44px;
+			align-content: center;
+		}
+
+		.thread-meta {
+			align-items: center;
+			font-size: 11px;
+		}
+
+		.thread-meta:empty {
+			display: none;
+		}
+
+		.thread-action {
+			display: grid;
+			width: 22px;
+			height: 22px;
+			place-items: center;
+			border-color: transparent;
+			background: transparent;
+			color: var(--muted-text);
+			cursor: pointer;
+			opacity: 0;
+			pointer-events: none;
+			padding: 0;
+			transition: opacity 120ms ease;
+		}
+
+		.thread-action-dots {
+			display: inline-grid;
+			width: 14px;
+			grid-template-columns: repeat(3, 3px);
+			gap: 2.5px;
+			align-items: center;
+			justify-content: center;
+		}
+
+		.thread-action-dots span {
+			width: 3px;
+			height: 3px;
+			border-radius: 999px;
+			background: currentColor;
+		}
+
+		.thread-item:hover .thread-action,
+		.thread-item:focus-within .thread-action {
+			opacity: 1;
+			pointer-events: auto;
+		}
+
+		.thread-action:hover {
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+			color: var(--text);
+		}
+
+		.thread-empty {
+			display: grid;
+			box-sizing: border-box;
+			gap: 4px;
+			align-content: start;
+			min-height: 120px;
+			margin: 0;
+			border: 0;
+			border-radius: 0;
+			background: transparent;
+			padding: 31px 24px 0;
+			color: var(--text);
+		}
+
+		.thread-empty strong {
+			font-size: 14px;
+			font-weight: 400;
+			line-height: 20px;
+		}
+
+		.thread-empty .muted {
+			font-size: 13px;
+			line-height: 16px;
+		}
+
+		.sidebar-links {
+			position: relative;
+			z-index: 1;
+			display: grid;
+			box-sizing: border-box;
+			gap: 0;
+			height: 139px;
+			padding: 7px 0 0;
+			border-top: 1px solid var(--border);
+			background: var(--panel);
+			transform: translateY(1px);
+		}
+
+		.resource-link {
+			position: relative;
+			display: grid;
+			grid-template-columns: 32px minmax(0, 1fr);
+			gap: 0;
+			box-sizing: border-box;
+			align-items: center;
+			height: 44px;
+			min-width: 0;
+			border: 0;
+			border-radius: 0;
+			background: transparent;
+			padding: 8px 16px;
+			color: var(--text);
+			text-align: left;
+			text-decoration: none;
+		}
+
+		.resource-link::before {
+			display: grid;
+			place-self: center;
+			color: var(--muted-text);
+			content: "";
+		}
+
+		.package-link::before {
+			width: 24px;
+			height: 24px;
+			box-sizing: border-box;
+			border: 1.5px solid currentColor;
+			border-radius: 6px;
+			background:
+				linear-gradient(currentColor, currentColor) 5px 8px / 14px 1.5px no-repeat,
+				linear-gradient(currentColor, currentColor) 5px 14px / 14px 1.5px no-repeat;
+		}
+
+		.action-link::before {
+			position: relative;
+			width: 12px;
+			height: 12px;
+			box-sizing: border-box;
+			border: 1.4px solid currentColor;
+			border-radius: 3px;
+		}
+
+		.action-link::after {
+			position: absolute;
+			width: 4px;
+			height: 4px;
+			margin-left: 20px;
+			border-top: 1.4px solid var(--muted-text);
+			border-right: 1.4px solid var(--muted-text);
+			content: "";
+			transform: rotate(45deg);
+		}
+
+		.docs-link::before {
+			width: 12px;
+			height: 12px;
+			box-sizing: border-box;
+			border: 1.4px solid currentColor;
+			border-radius: 3px;
+			background:
+				linear-gradient(currentColor, currentColor) 3px 4px / 6px 1.4px no-repeat,
+				linear-gradient(currentColor, currentColor) 3px 7px / 5px 1.4px no-repeat;
+		}
+
+		.resource-link:hover {
+			background: color-mix(in oklch, var(--text) 5%, transparent);
+		}
+
+		.resource-link:nth-child(n + 2) {
+			transform: translateY(-1px);
+		}
+
+		.resource-link > span {
+			display: grid;
+			min-width: 0;
+			gap: 0;
+			line-height: 1.15;
+		}
+
+		.resource-link strong {
+			font-size: 14px;
+			font-weight: 400;
+			line-height: 15px;
+		}
+
+		.resource-link .muted {
+			font-size: 11px;
+			line-height: 13px;
 		}
 
 		.item-row,
@@ -398,9 +899,9 @@ class PiAgentWebApp extends LitElement {
 
 		.chip.live,
 		.chip.privileged {
-			border-color: color-mix(in oklch, var(--brand) 36%, transparent);
-			background: var(--brand-soft);
-			color: var(--brand);
+			border-color: color-mix(in oklch, var(--text) 42%, transparent);
+			background: color-mix(in oklch, var(--text) 9%, transparent);
+			color: var(--text);
 		}
 
 		.chip.danger {
@@ -410,12 +911,10 @@ class PiAgentWebApp extends LitElement {
 
 		.chat {
 			display: grid;
-			grid-template-rows: 50px 1fr;
+			grid-template-rows: 64px minmax(0, 1fr);
 			min-width: 0;
 			min-height: 0;
-			background:
-				linear-gradient(180deg, color-mix(in oklch, var(--panel) 72%, transparent), transparent 120px),
-				var(--bg);
+			background: var(--surface);
 		}
 
 		.chat-title {
@@ -423,10 +922,212 @@ class PiAgentWebApp extends LitElement {
 			min-width: 0;
 		}
 
+		.main-chat-title {
+			display: grid;
+			min-width: 0;
+			gap: 1px;
+		}
+
+		.main-chat-title h2 {
+			max-width: 260px;
+			font-size: 14px;
+			font-weight: 620;
+			line-height: 18px;
+		}
+
+		.main-chat-title .muted {
+			max-width: 260px;
+			font-size: 12px;
+			line-height: 14px;
+		}
+
+		.chat-identity {
+			display: grid;
+			grid-template-columns: auto minmax(0, 1fr);
+			align-items: center;
+			gap: 10px;
+			min-width: 0;
+		}
+
+		.chat-identity:not(.sidebar-hidden) {
+			display: grid;
+			width: 200px;
+			height: 32px;
+		}
+
+		.chat-identity.sidebar-hidden {
+			grid-template-columns: 36px auto minmax(0, 1fr);
+		}
+
+		.chat-identity:not(.sidebar-hidden) .main-chat-title .muted {
+			display: none;
+		}
+
+		.chat-identity:not(.sidebar-hidden) .main-chat-title h2 {
+			font-weight: 640;
+		}
+
+		.shell.sidebar-collapsed .chat-identity.sidebar-hidden {
+			display: none;
+		}
+
+		.sidebar-toggle {
+			display: grid;
+			flex: 0 0 36px;
+			width: 32px;
+			height: 32px;
+			place-items: center;
+			border: 0;
+			background: transparent;
+			color: var(--muted-text);
+			padding: 0;
+		}
+
+		.sidebar-toggle:hover {
+			background: color-mix(in oklch, var(--text) 5%, transparent);
+			color: var(--text);
+		}
+
+		.hamburger {
+			display: grid;
+			width: 16px;
+			height: 16px;
+			align-content: center;
+			gap: 3px;
+		}
+
+		.hamburger span {
+			display: block;
+			height: 1px;
+			border-radius: 999px;
+			background: currentColor;
+		}
+
+		.main-mark {
+			display: grid;
+			width: auto;
+			min-width: 31px;
+			height: 32px;
+			place-items: center;
+			border: 0;
+			border-radius: 0;
+			background: transparent;
+			color: var(--text);
+			font-size: 22px;
+			font-weight: 720;
+			line-height: 1;
+		}
+
 		.chat-actions {
 			display: flex;
 			align-items: center;
-			gap: 7px;
+			gap: 12px;
+		}
+
+		.chat > .header {
+			justify-content: space-between;
+			padding-right: 24px;
+			padding-left: 24px;
+			background: var(--bg);
+			border-bottom-color: color-mix(in oklch, var(--border) 62%, transparent);
+		}
+
+		.chat > .header.sidebar-hidden {
+			justify-content: flex-end;
+			padding-left: 24px;
+		}
+
+		.chat > .header.sidebar-hidden .sidebar-toggle {
+			width: 36px;
+			height: 36px;
+			border-radius: 8px;
+		}
+
+		.chat-actions button {
+			height: 32px;
+			border-color: transparent;
+			background: transparent;
+			color: var(--muted-text);
+		}
+
+		.chat-actions .new-chat {
+			display: inline-grid;
+			grid-template-columns: 16px auto;
+			align-items: center;
+			justify-content: center;
+			gap: 8px;
+			width: 122px;
+			height: 38px;
+			border-color: color-mix(in oklch, var(--brand) 22%, transparent);
+			border-radius: 999px;
+			background: color-mix(in oklch, var(--brand) 10%, transparent);
+			color: color-mix(in oklch, var(--text) 82%, transparent);
+			padding: 8px 14px;
+			font-weight: 500;
+		}
+
+		.chat-actions .new-chat::before {
+			display: block;
+			width: 16px;
+			height: 16px;
+			color: currentColor;
+			content: "";
+			background:
+				linear-gradient(currentColor, currentColor) center / 12px 1.5px no-repeat,
+				linear-gradient(currentColor, currentColor) center / 1.5px 12px no-repeat;
+		}
+
+		.chat-actions .model-settings {
+			width: 71px;
+			height: 38px;
+			border-color: color-mix(in oklch, var(--brand) 20%, transparent);
+			border-radius: 999px;
+			background: transparent;
+			color: color-mix(in oklch, var(--text) 70%, transparent);
+			padding: 8px 13px;
+			font-weight: 500;
+		}
+
+		.chat-actions .model-settings:hover:not(:disabled) {
+			border-color: color-mix(in oklch, var(--brand) 38%, transparent);
+			background: color-mix(in oklch, var(--brand) 8%, transparent);
+			color: var(--text);
+		}
+
+		.chat-actions .new-chat:hover:not(:disabled) {
+			border-color: color-mix(in oklch, var(--brand) 42%, transparent);
+			background: color-mix(in oklch, var(--brand) 16%, transparent);
+			color: var(--text);
+		}
+
+		.chat-actions .workbench-trigger {
+			display: grid;
+			width: 36px;
+			place-items: center;
+			border: 0;
+			padding: 0;
+			border-radius: 6px;
+		}
+
+		.dot-menu {
+			display: inline-grid;
+			width: 14px;
+			grid-template-columns: repeat(3, 3px);
+			gap: 2.5px;
+			align-items: center;
+			justify-content: center;
+		}
+
+		.dot-menu span {
+			width: 3px;
+			height: 3px;
+			border-radius: 999px;
+			background: currentColor;
+		}
+
+		.chat-actions button:hover:not(:disabled) {
+			background: color-mix(in oklch, var(--text) 5%, transparent);
+			color: var(--text);
 		}
 
 		.agent-host,
@@ -436,6 +1137,153 @@ class PiAgentWebApp extends LitElement {
 			height: 100%;
 			min-height: 0;
 			overflow: hidden;
+		}
+
+		.agent-host {
+			background: var(--bg);
+		}
+
+		.agent-host pi-chat-panel {
+			max-width: 980px;
+			margin: 0 auto;
+		}
+
+		.shell.workbench-open .agent-host pi-chat-panel {
+			max-width: min(980px, calc(100vw - 224px - 490px));
+			margin-right: 464px;
+			margin-left: auto;
+		}
+
+		.shell.sidebar-collapsed.workbench-open .agent-host pi-chat-panel {
+			max-width: min(980px, calc(100vw - 64px - 490px));
+		}
+
+		.agent-host pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"] {
+			position: relative;
+			width: min(768px, 100%);
+			max-width: 768px;
+			margin-right: auto;
+			margin-left: auto;
+			padding-right: 0;
+			padding-left: 0;
+			box-sizing: border-box;
+		}
+
+		.agent-host pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"] {
+			width: min(768px, 100%);
+			max-width: 768px;
+			margin-right: auto;
+			margin-left: auto;
+			padding-right: 0;
+			padding-left: 0;
+			box-sizing: border-box;
+		}
+
+		.agent-host pi-chat-panel .shrink-0 {
+			padding-bottom: 0;
+		}
+
+		.agent-host message-editor {
+			display: block;
+			height: 120px;
+		}
+
+		.agent-host message-editor > .bg-card {
+			box-sizing: border-box;
+			height: 76px;
+			border: 1px solid color-mix(in oklch, var(--brand) 46%, transparent);
+			border-radius: 16px;
+			box-shadow:
+				0 0 0 1px color-mix(in oklch, var(--brand) 10%, transparent),
+				0 16px 36px color-mix(in oklch, #000 32%, transparent);
+			overflow: visible;
+			transition:
+				border-color 180ms ease,
+				box-shadow 180ms ease;
+		}
+
+		.agent-host message-editor > .bg-card:focus-within {
+			border-color: color-mix(in oklch, var(--brand) 56%, transparent);
+			box-shadow:
+				0 0 0 1px color-mix(in oklch, var(--brand) 18%, transparent),
+				0 18px 42px color-mix(in oklch, #000 38%, transparent);
+		}
+
+		.agent-host message-editor textarea {
+			height: 72px !important;
+			min-height: 72px;
+			max-height: 72px !important;
+			padding: 25px 58px 17px;
+			line-height: 22px;
+		}
+
+		.agent-host message-editor > .bg-card > .px-2.pb-2.flex.items-center.justify-between {
+			position: absolute;
+			right: 16px;
+			bottom: -46px;
+			left: 16px;
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			height: 40px;
+			padding: 0;
+			pointer-events: none;
+		}
+
+		.agent-host message-editor > .bg-card > .px-2.pb-2.flex.items-center.justify-between button {
+			pointer-events: auto;
+		}
+
+		.agent-host message-editor > .bg-card > .px-2.pb-2.flex.items-center.justify-between > div:first-child,
+		.agent-host message-editor > .bg-card > div:last-child > div:first-child {
+			display: none;
+		}
+
+		.agent-host message-editor > .bg-card > .px-2.pb-2.flex.items-center.justify-between > div:last-child,
+		.agent-host message-editor > .bg-card > div:last-child > div:last-child {
+			display: flex;
+			align-items: center;
+			justify-content: space-between;
+			width: 100%;
+		}
+
+		.agent-host message-editor button {
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			color: var(--text);
+		}
+
+		.agent-host message-editor button:hover:not(:disabled) {
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+			color: var(--text);
+		}
+
+		.agent-host message-editor button[class~="h-8"]:not([class~="w-8"]) {
+			height: 36px;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			padding: 0 14px;
+			color: var(--text);
+			font-size: 14px;
+		}
+
+		.agent-host message-editor button[class~="w-8"] {
+			width: 40px;
+			height: 40px;
+			border-radius: 999px;
+			background: color-mix(in oklch, var(--text) 13%, transparent);
+			color: var(--muted-text);
+		}
+
+		.agent-host pi-chat-panel [class~="text-xs"][class~="text-muted-foreground"][class~="h-5"] {
+			display: none;
+			pointer-events: none;
+		}
+
+		.agent-host assistant-message > div > .px-4.mt-2.text-xs.text-muted-foreground {
+			display: none;
 		}
 
 		.user-message-container {
@@ -448,47 +1296,266 @@ class PiAgentWebApp extends LitElement {
 
 		.markdown-content code:not(.hljs) {
 			border: 1px solid color-mix(in oklch, var(--text) 9%, var(--border));
-			background: #ecebe4;
-			color: #20251f;
+			background: color-mix(in oklch, var(--text) 8%, var(--surface));
+			color: var(--text);
 		}
 
 		.markdown-content pre,
 		code-block pre {
-			background: #efede7;
+			background: var(--surface-soft);
 		}
 
 		.empty {
 			display: grid;
-			max-width: 560px;
-			margin: 18vh auto 0;
-			gap: 10px;
-			padding: 0 22px;
+			width: min(768px, calc(100% - 40px));
+			max-width: 768px;
+			margin: clamp(210px, calc(50vh - 214px), 286px) auto 0;
+			gap: 24px;
+			padding: 0;
 			color: var(--muted-text);
+			text-align: center;
+		}
+
+		.empty-mark {
+			display: grid;
+			width: 68px;
+			height: 68px;
+			place-self: center;
+			place-items: center;
+			color: var(--text);
+			font-size: 48px;
+			font-weight: 650;
+			line-height: 1;
 		}
 
 		.empty h2 {
 			color: var(--text);
-			font-size: 18px;
+			font-size: 36px;
+			font-weight: 600;
+			line-height: 40px;
+		}
+
+		.empty-description {
+			display: none;
+		}
+
+		.composer-preview-shell {
+			display: grid;
+			height: 120px;
+			margin-top: 8px;
+			grid-template-rows: 76px 36px;
+			gap: 8px;
+		}
+
+		.composer-preview {
+			display: grid;
+			box-sizing: border-box;
+			grid-template-columns: 40px minmax(0, 1fr) 40px;
+			align-items: center;
+			gap: 8px;
+			height: 76px;
+			margin: 0;
+			border: 2px solid color-mix(in oklch, var(--brand) 46%, transparent);
+			border-radius: 16px;
+			background: var(--surface);
+			padding: 16px;
+			box-shadow:
+				0 0 0 1px color-mix(in oklch, var(--brand) 10%, transparent),
+				0 16px 36px color-mix(in oklch, #000 32%, transparent);
+			text-align: left;
+		}
+
+		.composer-preview-footer {
+			display: flex;
+			align-items: center;
+			justify-content: flex-start;
+			height: 36px;
+			padding: 0 8px;
+			color: var(--muted-text);
+			font-size: 14px;
+		}
+
+		.composer-preview-pill {
+			display: inline-flex;
+			align-items: center;
+			justify-content: flex-start;
+			box-sizing: border-box;
+			height: 36px;
+			border: 0;
+			border-radius: 6px;
+			background: transparent;
+			padding: 0 8px;
+			color: var(--text);
+			line-height: 1;
+			min-width: 168px;
+		}
+
+		.composer-preview button {
+			position: relative;
+			display: grid;
+			width: 40px;
+			height: 40px;
+			place-items: center;
+			transform: translateY(-2px);
+			border: 0;
+			border-radius: 999px;
+			background: color-mix(in oklch, var(--text) 13%, transparent);
+			padding: 0;
+			color: var(--muted-text);
+		}
+
+		.composer-preview-add::before,
+		.composer-preview-add::after {
+			position: absolute;
+			width: 14px;
+			height: 1.5px;
+			border-radius: 999px;
+			background: currentColor;
+			content: "";
+		}
+
+		.composer-preview-add::after {
+			transform: rotate(90deg);
+		}
+
+		.composer-preview-send::before {
+			width: 16px;
+			height: 16px;
+			border-top: 1.7px solid currentColor;
+			border-right: 1.7px solid currentColor;
+			content: "";
+			transform: translate(-2px, 2px) rotate(45deg);
+		}
+
+		.composer-preview-send::after {
+			position: absolute;
+			width: 18px;
+			height: 1.7px;
+			border-radius: 999px;
+			background: currentColor;
+			content: "";
+			transform: translateX(-1px);
+		}
+
+		.composer-placeholder {
+			display: flex;
+			height: 48px;
+			align-items: center;
+			transform: translateY(-4px);
+			min-width: 0;
+			color: var(--faint);
+			font-size: 14px;
 		}
 
 		.overview-grid {
 			display: grid;
-			grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-			max-width: 860px;
+			grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+			max-width: 900px;
 			margin: 18px auto 0;
-			gap: 8px;
-			padding: 0 22px;
+			gap: 10px;
+			padding: 0 24px;
 		}
 
-		.overview-card,
+		.empty-host {
+			position: relative;
+			min-height: 100%;
+			overflow: auto;
+			box-sizing: border-box;
+		}
+
+		.empty-host .overview-grid {
+			position: absolute;
+			top: 270px;
+			left: 50%;
+			width: auto;
+			max-width: min(503px, calc(100% - 96px));
+			margin: 0;
+			padding: 0;
+			grid-template-columns: repeat(3, 161px);
+			transform: translateX(-50%);
+		}
+
+		.empty-host .overview-grid .overview-card:nth-child(n + 4) {
+			display: none;
+		}
+
+		.overview-card {
+			display: grid;
+			gap: 7px;
+			border: 1px solid var(--border);
+			border-radius: 12px;
+			background: var(--surface);
+			padding: 10px;
+		}
+
 		.panel-card,
 		.package-card {
 			display: grid;
 			gap: 7px;
-			border: 1px solid var(--border);
+			box-sizing: border-box;
+			border: 1px solid color-mix(in oklch, var(--text) 8%, transparent);
+			border-radius: 10px;
+			background: color-mix(in oklch, var(--text) 3%, transparent);
+			padding: 9px 10px;
+			text-align: left;
+		}
+
+		.panel-card:hover,
+		.package-card:hover {
+			border-color: color-mix(in oklch, var(--text) 13%, transparent);
+			background: color-mix(in oklch, var(--text) 4.5%, transparent);
+		}
+
+		.panel-card.active {
+			border-color: color-mix(in oklch, var(--brand) 30%, transparent);
+			background: color-mix(in oklch, var(--brand) 8%, transparent);
+		}
+
+		.panel-card > .item-row > button,
+		.package-card > .inline-actions button,
+		.package-card > .package-row + .inline-actions button {
+			height: 28px;
+			border: 1px solid color-mix(in oklch, var(--text) 10%, transparent);
 			border-radius: 8px;
-			background: var(--surface);
-			padding: 9px;
+			background: transparent;
+			padding: 0 9px;
+			color: var(--muted-text);
+			font-size: 12px;
+		}
+
+		.panel-card > .item-row > button:hover,
+		.package-card > .inline-actions button:hover,
+		.package-card > .package-row + .inline-actions button:hover {
+			background: color-mix(in oklch, var(--text) 7%, transparent);
+			color: var(--text);
+		}
+
+		.empty-host .overview-card {
+			box-sizing: border-box;
+			width: 161px;
+			height: 56px;
+			min-height: 56px;
+			gap: 3px;
+			border-color: color-mix(in oklch, var(--text) 10%, transparent);
+			border-radius: 12px;
+			background: transparent;
+			padding: 9px 10px;
+			opacity: 0.78;
+			overflow: hidden;
+		}
+
+		.empty-host .overview-card .inline-actions {
+			display: none;
+		}
+
+		.empty-host .overview-card .chip {
+			display: none;
+		}
+
+		.empty-host .overview-card .muted {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap;
 		}
 
 		.overview-card.active {
@@ -497,40 +1564,134 @@ class PiAgentWebApp extends LitElement {
 		}
 
 		.workbench {
+			position: fixed;
+			top: 12px;
+			right: 12px;
+			bottom: 12px;
+			z-index: 6;
 			display: grid;
-			grid-template-rows: 50px auto 1fr;
-			border-left: 1px solid var(--border);
+			width: min(420px, calc(100vw - 244px));
+			grid-template-rows: auto auto 1fr;
+			border: 1px solid color-mix(in oklch, var(--text) 12%, transparent);
+			border-radius: 18px;
+			background: var(--panel);
 			overflow: hidden;
+			box-shadow:
+				0 0 0 1px color-mix(in oklch, #000 36%, transparent),
+				0 20px 60px color-mix(in oklch, #000 52%, transparent);
+		}
+
+		.shell.sidebar-collapsed .workbench {
+			width: min(420px, calc(100vw - 24px));
+		}
+
+		.workbench .header {
+			min-height: 58px;
+			padding: 12px 14px 10px 16px;
+			background: var(--panel);
+			border-bottom-color: color-mix(in oklch, var(--text) 8%, transparent);
+		}
+
+		.workbench .header h2 {
+			color: color-mix(in oklch, var(--text) 86%, transparent);
+			font-size: 13px;
+			font-weight: 540;
+			letter-spacing: 0;
+		}
+
+		.workbench .header button {
+			position: relative;
+			width: 32px;
+			height: 32px;
+			border: 0;
+			border-radius: 8px;
+			background: transparent;
+			color: transparent;
+			font-size: 0;
+			padding: 0;
+		}
+
+		.workbench .header button::before,
+		.workbench .header button::after {
+			position: absolute;
+			top: 15px;
+			left: 9px;
+			width: 14px;
+			height: 1.5px;
+			border-radius: 999px;
+			background: var(--muted-text);
+			content: "";
+		}
+
+		.workbench .header button::before {
+			transform: rotate(45deg);
+		}
+
+		.workbench .header button::after {
+			transform: rotate(-45deg);
+		}
+
+		.workbench .header button:hover::before,
+		.workbench .header button:hover::after {
+			background: var(--text);
 		}
 
 		.tabs {
-			display: grid;
-			grid-template-columns: repeat(6, minmax(0, 1fr));
-			gap: 4px;
-			padding: 8px;
-			border-bottom: 1px solid var(--border);
+			display: flex;
+			gap: 2px;
+			overflow-x: auto;
+			scrollbar-color: color-mix(in oklch, var(--text) 18%, transparent) transparent;
+			scrollbar-width: thin;
+			padding: 8px 10px 9px;
+			border-bottom: 1px solid color-mix(in oklch, var(--text) 8%, transparent);
 		}
 
 		.tabs button {
-			height: 30px;
-			padding: 0 6px;
+			flex: 0 0 auto;
+			height: 28px;
+			padding: 0 9px;
 			border-color: transparent;
+			border-radius: 8px;
 			background: transparent;
 			color: var(--muted-text);
 			font-size: 12px;
+			font-weight: 500;
 		}
 
 		.tabs button.active {
-			border-color: var(--border);
-			background: var(--surface);
+			border-color: transparent;
+			background: color-mix(in oklch, var(--text) 8%, transparent);
 			color: var(--text);
+			box-shadow: none;
 		}
 
 		.panel {
 			display: grid;
-			gap: 10px;
-			padding: 13px 14px;
-			border-bottom: 1px solid var(--border);
+			gap: 9px;
+			padding: 14px 16px;
+			border-bottom: 1px solid color-mix(in oklch, var(--text) 8%, transparent);
+		}
+
+		.panel h3 {
+			color: color-mix(in oklch, var(--text) 82%, transparent);
+			font-size: 12px;
+			font-weight: 560;
+			line-height: 16px;
+		}
+
+		.text-action {
+			height: 24px;
+			border: 0;
+			border-radius: 7px;
+			background: transparent;
+			padding: 0 6px;
+			color: var(--muted-text);
+			font-size: 12px;
+		}
+
+		.text-action:hover {
+			background: color-mix(in oklch, var(--text) 6%, transparent);
+			color: var(--text);
 		}
 
 		.timeline-filters,
@@ -543,16 +1704,20 @@ class PiAgentWebApp extends LitElement {
 
 		.timeline-filters button,
 		.type-filters button {
-			height: 26px;
-			padding: 0 8px;
+			height: 27px;
+			border-color: color-mix(in oklch, var(--text) 10%, transparent);
+			border-radius: 999px;
+			background: transparent;
+			padding: 0 9px;
+			color: var(--muted-text);
 			font-size: 12px;
 		}
 
 		.timeline-filters button.active,
 		.type-filters button.active {
-			background: var(--brand);
-			border-color: var(--brand);
-			color: white;
+			background: color-mix(in oklch, var(--brand) 11%, transparent);
+			border-color: color-mix(in oklch, var(--brand) 30%, transparent);
+			color: var(--text);
 		}
 
 		.activity-list,
@@ -568,13 +1733,38 @@ class PiAgentWebApp extends LitElement {
 			gap: 6px;
 		}
 
+		.resource-summary-grid {
+			display: grid;
+			grid-template-columns: repeat(3, minmax(0, 1fr));
+			gap: 8px;
+		}
+
+		.resource-summary {
+			display: grid;
+			box-sizing: border-box;
+			min-height: 58px;
+			align-content: center;
+			gap: 2px;
+			border: 1px solid color-mix(in oklch, var(--text) 8%, transparent);
+			border-radius: 12px;
+			background: color-mix(in oklch, var(--text) 3%, transparent);
+			padding: 8px 10px;
+		}
+
+		.resource-summary strong {
+			color: var(--text);
+			font-size: 18px;
+			font-weight: 560;
+			line-height: 22px;
+		}
+
 		.resource-row {
 			display: grid;
 			gap: 4px;
-			border: 1px solid var(--border);
-			border-radius: 8px;
-			background: color-mix(in oklch, var(--surface) 82%, var(--panel));
-			padding: 7px 8px;
+			border: 1px solid color-mix(in oklch, var(--text) 8%, transparent);
+			border-radius: 10px;
+			background: color-mix(in oklch, var(--text) 3%, transparent);
+			padding: 8px 9px;
 		}
 
 		.resource-meta {
@@ -607,8 +1797,10 @@ class PiAgentWebApp extends LitElement {
 		.terminal-body {
 			max-height: 360px;
 			overflow: auto;
-			border-radius: 8px;
-			background: #efede7;
+			scrollbar-color: color-mix(in oklch, var(--text) 18%, transparent) transparent;
+			scrollbar-width: thin;
+			border-radius: 12px;
+			background: var(--surface-soft);
 			padding: 8px;
 			font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace;
 			white-space: pre;
@@ -622,7 +1814,7 @@ class PiAgentWebApp extends LitElement {
 		.error {
 			border: 1px solid color-mix(in oklch, var(--danger) 34%, var(--border));
 			border-radius: 8px;
-			background: color-mix(in oklch, var(--danger) 9%, white);
+			background: color-mix(in oklch, var(--danger) 16%, var(--surface));
 			padding: 8px;
 			color: var(--danger);
 		}
@@ -644,57 +1836,225 @@ class PiAgentWebApp extends LitElement {
 			z-index: 10;
 			display: grid;
 			place-items: center;
-			background: color-mix(in oklch, #000 18%, transparent);
-			padding: 18px;
+			background: color-mix(in oklch, #000 52%, transparent);
+			padding: 16px;
 		}
 
 		.modal {
 			display: grid;
-			width: min(420px, 100%);
-			gap: 12px;
-			border: 1px solid var(--border-strong);
-			border-radius: 8px;
-			background: var(--surface);
-			padding: 16px;
-			box-shadow: 0 20px 50px color-mix(in oklch, #000 18%, transparent);
+			width: min(420px, calc(100vw - 32px));
+			gap: 16px;
+			box-sizing: border-box;
+			border: 1px solid color-mix(in oklch, var(--text) 12%, transparent);
+			border-radius: 16px;
+			background: var(--panel);
+			padding: 28px 32px 24px;
+			box-shadow:
+				0 0 0 1px color-mix(in oklch, #000 36%, transparent),
+				0 24px 70px color-mix(in oklch, #000 58%, transparent);
+		}
+
+		.modal h2 {
+			color: var(--text);
+			font-size: 20px;
+			font-weight: 560;
+			line-height: 28px;
+			text-align: center;
+		}
+
+		.modal .muted {
+			font-size: 13px;
+			line-height: 18px;
+			text-align: center;
+		}
+
+		.modal input,
+		.modal select {
+			height: 44px;
+			border-color: color-mix(in oklch, var(--text) 13%, transparent);
+			border-radius: 12px;
+			background: color-mix(in oklch, var(--text) 4%, var(--surface));
+			padding: 0 12px;
 		}
 
 		.modal-actions {
-			display: flex;
-			justify-content: flex-end;
-			gap: 8px;
+			display: grid;
+			grid-template-columns: 1fr 1fr;
+			gap: 10px;
+			margin-top: 2px;
+		}
+
+		.modal-actions button {
+			height: 42px;
+			border-radius: 12px;
+			font-weight: 520;
 		}
 
 		@media (max-width: 1200px) {
 			.shell,
 			.shell.workbench-open {
-				grid-template-columns: 52px minmax(250px, 300px) minmax(0, 1fr);
+				grid-template-columns: 224px minmax(0, 1fr);
 			}
 
 			.workbench {
 				position: fixed;
-				top: 0;
-				right: 0;
-				bottom: 0;
+				top: 10px;
+				right: 10px;
+				bottom: 10px;
 				z-index: 5;
-				width: min(420px, calc(100vw - 52px));
+				width: min(420px, calc(100vw - 244px));
 				box-shadow: -18px 0 40px color-mix(in oklch, #000 12%, transparent);
+			}
+
+			.shell.sidebar-collapsed .workbench {
+				width: min(420px, calc(100vw - 20px));
 			}
 		}
 
 		@media (max-width: 720px) {
 			.shell,
+			.shell.sidebar-collapsed,
 			.shell.workbench-open {
 				grid-template-columns: 1fr;
 			}
 
-			.rail,
 			.sidebar {
+				position: fixed;
+				inset: 0 auto 0 0;
+				z-index: 8;
+				display: flex;
+				width: min(224px, calc(100vw - 48px));
+				height: 100dvh;
+				box-shadow: 24px 0 54px color-mix(in oklch, #000 48%, transparent);
+			}
+
+			.shell.sidebar-collapsed .sidebar {
 				display: none;
 			}
 
+			.shell.sidebar-collapsed .chat-identity.sidebar-hidden {
+				display: grid;
+			}
+
+			.chat-identity.sidebar-hidden {
+				position: relative;
+				width: 200px;
+				grid-template-columns: 31px minmax(0, 1fr);
+				gap: 10px;
+			}
+
+			.chat > .header.sidebar-hidden .chat-identity.sidebar-hidden .sidebar-toggle {
+				position: absolute;
+				inset: 0;
+				z-index: 1;
+				width: 36px;
+				height: 32px;
+				opacity: 0;
+			}
+
+			.chat-identity.sidebar-hidden .main-mark {
+				display: grid;
+			}
+
+			.chat-identity.sidebar-hidden .main-chat-title {
+				display: grid;
+			}
+
+			.chat-identity.sidebar-hidden .main-chat-title .muted {
+				display: none;
+			}
+
+			.chat > .header {
+				padding-right: 12px;
+				padding-left: 12px;
+			}
+
+			.chat > .header.sidebar-hidden {
+				justify-content: space-between;
+				padding-left: 16px;
+				padding-right: 16px;
+			}
+
+			.chat-actions {
+				gap: 12px;
+			}
+
+			.chat-actions .model-settings {
+				display: none;
+			}
+
+			.chat-actions .new-chat {
+				grid-template-columns: 16px;
+				width: 42px;
+				height: 34px;
+				gap: 0;
+				padding: 0;
+				overflow: hidden;
+				color: transparent;
+				font-size: 0;
+			}
+
+			.chat-actions .new-chat::before {
+				color: color-mix(in oklch, var(--text) 82%, transparent);
+			}
+
+			.shell.workbench-open .agent-host pi-chat-panel,
+			.shell.sidebar-collapsed.workbench-open .agent-host pi-chat-panel {
+				max-width: 980px;
+				margin-right: auto;
+				margin-left: auto;
+			}
+
+			.agent-host pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"] {
+				width: calc(100% - 24px);
+				max-width: 366px;
+			}
+
+			.agent-host pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"] {
+				width: calc(100% - 24px);
+				max-width: 366px;
+			}
+
+			.empty-host .overview-grid {
+				width: 332px;
+				max-width: calc(100% - 48px);
+				grid-template-columns: repeat(2, 161px);
+			}
+
+			.empty-host .overview-grid .overview-card:nth-child(n + 3) {
+				display: none;
+			}
+
+			.empty {
+				width: calc(100% - 24px);
+				max-width: 366px;
+				margin-top: 218px;
+			}
+
+			.empty h2 {
+				font-size: 28px;
+				line-height: 32px;
+			}
+
+			.composer-preview-shell {
+				height: 148px;
+				grid-template-rows: 100px 36px;
+			}
+
+			.composer-preview {
+				height: 100px;
+			}
+
+			.composer-preview button {
+				transform: translateY(18px);
+			}
+
 			.workbench {
+				top: 0;
+				right: 0;
+				bottom: 0;
 				width: 100vw;
+				border-radius: 0;
 			}
 		}
 	`;
@@ -724,16 +2084,19 @@ class PiAgentWebApp extends LitElement {
 	private selectedWorkspaceId = "";
 	private selectedSessionId = "";
 	private projectPath = "";
+	private projectComposerOpen = false;
 	private selectedModelKey = "";
 	private selectedDiffPath = "";
 	private interruptedPrompt = "";
 	private packageQuery = "";
+	private sidebarQuery = "";
 	private packageType: PackageType | "all" = "all";
 	private packagePage = 1;
 	private packageScope: PackageScope = "project";
 	private workbenchPanel: WorkbenchPanel = "overview";
 	private activityFilter: ActivityFilter = "all";
-	private workbenchOpen = true;
+	private sidebarCollapsed = readSidebarCollapsedPreference();
+	private workbenchOpen = false;
 	private error = "";
 	private packageError = "";
 	private packageStateRefreshReason = "";
@@ -743,16 +2106,59 @@ class PiAgentWebApp extends LitElement {
 	private packageLoading = false;
 	private resourcesError = "";
 	private resourcesLoading = false;
+	private mobileSidebarMediaQuery: MediaQueryList | undefined;
 
 	override connectedCallback(): void {
 		super.connectedCallback();
+		ensureWebUiDialogStyles();
+		window.addEventListener("keydown", this.handleGlobalKeydown);
+		window.addEventListener("resize", this.handleSidebarViewportChange);
+		this.mobileSidebarMediaQuery = window.matchMedia(MOBILE_SIDEBAR_QUERY);
+		this.mobileSidebarMediaQuery.addEventListener("change", this.handleSidebarViewportChange);
+		this.sidebarCollapsed = readSidebarCollapsedPreference();
 		void this.loadInitial();
 	}
 
 	override disconnectedCallback(): void {
+		window.removeEventListener("keydown", this.handleGlobalKeydown);
+		window.removeEventListener("resize", this.handleSidebarViewportChange);
+		this.mobileSidebarMediaQuery?.removeEventListener("change", this.handleSidebarViewportChange);
+		this.mobileSidebarMediaQuery = undefined;
 		this.closeRemoteSession();
 		super.disconnectedCallback();
 	}
+
+	private handleSidebarViewportChange = (): void => {
+		const collapsed = readSidebarCollapsedPreference();
+		if (this.sidebarCollapsed === collapsed) return;
+		this.sidebarCollapsed = collapsed;
+		this.requestUpdate();
+	};
+
+	private handleGlobalKeydown = (event: KeyboardEvent): void => {
+		if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+		const target = event.target;
+		if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || isEditableElement(target)) {
+			return;
+		}
+		event.preventDefault();
+		if (this.sidebarCollapsed) {
+			this.sidebarCollapsed = false;
+			writeSidebarCollapsedPreference(false);
+			this.requestUpdate();
+			void this.updateComplete.then(() =>
+				this.renderRoot.querySelector<HTMLInputElement>('input[aria-label="Search threads"]')?.focus(),
+			);
+			return;
+		}
+		this.renderRoot.querySelector<HTMLInputElement>('input[aria-label="Search threads"]')?.focus();
+	};
+
+	private toggleSidebar = (): void => {
+		this.sidebarCollapsed = !this.sidebarCollapsed;
+		writeSidebarCollapsedPreference(this.sidebarCollapsed);
+		this.requestUpdate();
+	};
 
 	private get selectedWorkspace(): Workspace | undefined {
 		return this.workspaces.find((workspace) => workspace.id === this.selectedWorkspaceId);
@@ -818,10 +2224,12 @@ class PiAgentWebApp extends LitElement {
 		if (result.status === "skipped") return;
 		if (result.status === "failed") {
 			this.error = result.message;
+			this.projectComposerOpen = true;
 			this.requestUpdate();
 			return;
 		}
 		this.projectPath = "";
+		this.projectComposerOpen = false;
 		await this.loadInitial();
 	}
 
@@ -1351,8 +2759,7 @@ class PiAgentWebApp extends LitElement {
 	protected override render(): TemplateResult {
 		return html`
 			<link rel="stylesheet" href=${webUiCssUrl} />
-			<div class="shell ${this.workbenchOpen ? "workbench-open" : ""}">
-				${this.renderRail()}
+			<div class="shell ${this.workbenchOpen ? "workbench-open" : ""} ${this.sidebarCollapsed ? "sidebar-collapsed" : ""}">
 				${this.renderSidebar()}
 				${this.renderChat()}
 				${this.workbenchOpen ? this.renderWorkbench() : html``}
@@ -1381,19 +2788,6 @@ class PiAgentWebApp extends LitElement {
 		this.requestUpdate();
 	}
 
-	private renderRail(): TemplateResult {
-		return html`
-			<aside class="rail" aria-label="Primary navigation">
-				<div class="logo">π</div>
-				<button class="rail-button active" title="Sessions">S</button>
-				<button class="rail-button" title="Packages" @click=${() => this.openWorkbench("packages")}>P</button>
-				<button class="rail-button" title="Actions" @click=${() => this.openWorkbench("actions")}>A</button>
-				<div style="flex: 1"></div>
-				<button class="rail-button" title="Reload" @click=${() => void this.loadInitial()}>R</button>
-			</aside>
-		`;
-	}
-
 	private renderSidebar(): TemplateResult {
 		return renderProjectNavigation({
 			projects: this.projects,
@@ -1402,18 +2796,31 @@ class PiAgentWebApp extends LitElement {
 			selectedProjectId: this.selectedProjectId,
 			selectedWorkspaceId: this.selectedWorkspaceId,
 			selectedSessionId: this.selectedSessionId,
-			selectedWorkspaceAvailable: Boolean(this.selectedWorkspaceId),
 			projectPath: this.projectPath,
+			projectComposerOpen: this.projectComposerOpen,
+			sidebarQuery: this.sidebarQuery,
+			sidebarCollapsed: this.sidebarCollapsed,
 			error: this.error,
 			onReload: () => void this.loadInitial(),
+			onOpenActions: () => this.openWorkbench("actions"),
+			onOpenPackages: () => this.openWorkbench("packages"),
 			onProjectPathChange: (path) => {
 				this.projectPath = path;
 			},
+			onProjectComposerToggle: (open) => {
+				this.projectComposerOpen = open;
+				if (!open) this.projectPath = "";
+				this.requestUpdate();
+			},
+			onSidebarQueryChange: (query) => {
+				this.sidebarQuery = query;
+				this.requestUpdate();
+			},
+			onToggleSidebar: this.toggleSidebar,
 			onCreateProject: () => void this.createProject(),
 			onDeleteProject: (projectId) => void this.deleteProject(projectId),
 			onSelectProject: (projectId) => void this.selectProject(projectId),
 			onSelectWorkspace: (workspaceId) => void this.selectWorkspace(workspaceId),
-			onCreateSession: () => void this.createSession(),
 			onSelectSession: (sessionId) => void this.selectSession(sessionId),
 			onSessionAction: (action, sessionId) => void this.postSessionAction(action, sessionId),
 		});
@@ -1427,14 +2834,19 @@ class PiAgentWebApp extends LitElement {
 				.selectedSessionTitle=${this.selectedSession?.title || ""}
 				.selectedSessionStatus=${this.selectedSessionStatus}
 				.selectedWorkspacePath=${this.selectedWorkspace?.path || ""}
-				.sessionHydrating=${this.sessionHydrating}
+				.sessionHydrating=${this.sessionHydrating && Boolean(this.selectedSessionId || this.selectedSession?.title)}
 				.hasInterruptedPrompt=${Boolean(this.interruptedPrompt)}
 				.sessions=${this.sessions}
 				.selectedSessionId=${this.selectedSessionId}
+				.selectedModelKey=${this.selectedModelKey}
+				.selectedWorkspaceAvailable=${Boolean(this.selectedWorkspaceId)}
+				.sidebarCollapsed=${this.sidebarCollapsed}
 				.changedFileCount=${this.changedFileCount}
 				.activityEventCount=${this.activityEvents.length}
 				.onOpenWorkbench=${(panel: "overview") => this.openWorkbench(panel)}
+				.onCreateSession=${() => void this.createSession()}
 				.onSessionAction=${(action: "abort" | "stop") => void this.postSessionAction(action)}
+				.onToggleSidebar=${this.toggleSidebar}
 				.onResumeInterrupted=${() => void this.resumeInterruptedRun()}
 				.onSelectSession=${(sessionId: string) => void this.selectSession(sessionId)}
 				.onModelSelect=${this.openRemoteModelSelector}
@@ -1476,6 +2888,7 @@ class PiAgentWebApp extends LitElement {
 			},
 			onCreateSession: () => void this.createSession(),
 			onAbortRun: () => void this.postSessionAction("abort"),
+			onStopRun: () => void this.postSessionAction("stop"),
 			onResumeInterruptedRun: () => void this.resumeInterruptedRun(),
 			onRunPluginAction: (pluginId, actionId) => void this.runPluginAction(pluginId, actionId),
 			onViewPluginPanel: (pluginId, panelId) => void this.viewPluginPanel(pluginId, panelId),

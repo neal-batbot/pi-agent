@@ -23,7 +23,6 @@ import {
 	getArtifactDaemonDetail,
 	isArtifactDaemonEvent,
 } from "../workbench-event-view.js";
-import { renderRuntimeResourceList } from "./package-market-panel.js";
 
 export interface WorkspaceFileEntry {
 	name: string;
@@ -63,6 +62,7 @@ interface WorkbenchDrawerOptions {
 	onSelectDiffPath: (path: string) => void;
 	onCreateSession: () => void;
 	onAbortRun: () => void;
+	onStopRun: () => void;
 	onResumeInterruptedRun: () => void;
 	onRunPluginAction: (pluginId: string, actionId: string) => void;
 	onViewPluginPanel: (pluginId: string, panelId: string) => void;
@@ -125,17 +125,18 @@ function renderOverviewPanel(options: WorkbenchDrawerOptions): TemplateResult {
 			<div class="kv-row"><span class="muted">Runtime resources</span><span class="chip">${options.runtimeResourceCount}</span></div>
 		</section>
 		<section class="panel">
-			<h3>Tools / Extensions</h3>
-			${renderRuntimeResourceList("extensions", options.runtimeResources.extensions.slice(0, 6))}
-		</section>
-		<section class="panel">
-			<h3>Skills</h3>
-			${renderRuntimeResourceList("skills", options.runtimeResources.skills.slice(0, 6))}
-		</section>
-		<section class="panel">
-			<h3>Agents / Commands</h3>
-			${renderRuntimeResourceList("agents", options.runtimeResources.agents.slice(0, 8))}
-			${renderRuntimeResourceList("commands", options.runtimeResources.commands.slice(0, 8))}
+			<div class="item-row">
+				<h3>Runtime resources</h3>
+				<button class="text-action" @click=${() => options.onOpenPanel("actions")}>Open palette</button>
+			</div>
+			<div class="resource-summary-grid">
+				${renderResourceSummary("Extensions", options.runtimeResources.extensions.length)}
+				${renderResourceSummary("Skills", options.runtimeResources.skills.length)}
+				${renderResourceSummary("Prompts", options.runtimeResources.prompts.length)}
+				${renderResourceSummary("Themes", options.runtimeResources.themes.length)}
+				${renderResourceSummary("Agents", options.runtimeResources.agents.length)}
+				${renderResourceSummary("Commands", options.runtimeResources.commands.length)}
+			</div>
 		</section>
 		<section class="panel">
 			<h3>Files</h3>
@@ -149,6 +150,15 @@ function renderOverviewPanel(options: WorkbenchDrawerOptions): TemplateResult {
 			)}
 			${visibleFiles.length === 0 ? html`<div class="muted">No files loaded.</div>` : ""}
 		</section>
+	`;
+}
+
+function renderResourceSummary(label: string, count: number): TemplateResult {
+	return html`
+		<div class="resource-summary">
+			<span class="muted">${label}</span>
+			<strong>${count}</strong>
+		</div>
 	`;
 }
 
@@ -307,8 +317,9 @@ function renderActionsPanel(options: WorkbenchDrawerOptions): TemplateResult {
 	return html`
 		<section class="panel">
 			<h3>Action palette</h3>
-			${renderAction("New session", "Create a session in the selected workspace.", options.onCreateSession)}
+			${renderAction("New Chat", "Create a chat in the selected workspace.", options.onCreateSession)}
 			${renderAction("Abort run", "Stop the current turn without closing the runtime.", options.onAbortRun)}
+			${renderAction("Stop run", "Stop the active runtime for this session.", options.onStopRun)}
 			${renderAction("Resume interrupted run", "Requeue the last accepted prompt after a server restart.", options.onResumeInterruptedRun)}
 			${renderAction("Open packages", "Browse Pi extensions, skills, prompts, and themes.", () => options.onOpenPanel("packages"))}
 			${renderResourceActions("Extensions", "extension", options.runtimeResources.extensions, options)}

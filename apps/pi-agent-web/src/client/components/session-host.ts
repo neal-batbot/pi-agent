@@ -11,6 +11,8 @@ interface SessionOverviewStats {
 	activityEventCount: number;
 }
 
+const ACTIVE_COMPOSER_PLACEHOLDER = "Ask Pi Agent anything about this workspace...";
+
 export class PiAgentSessionHost extends LitElement {
 	static properties = {
 		remoteSession: { attribute: false },
@@ -21,10 +23,15 @@ export class PiAgentSessionHost extends LitElement {
 		hasInterruptedPrompt: { attribute: false },
 		sessions: { attribute: false },
 		selectedSessionId: { attribute: false },
+		selectedModelKey: { attribute: false },
+		selectedWorkspaceAvailable: { attribute: false },
+		sidebarCollapsed: { attribute: false },
 		changedFileCount: { attribute: false },
 		activityEventCount: { attribute: false },
 		onOpenWorkbench: { attribute: false },
+		onCreateSession: { attribute: false },
 		onSessionAction: { attribute: false },
+		onToggleSidebar: { attribute: false },
 		onResumeInterrupted: { attribute: false },
 		onSelectSession: { attribute: false },
 		onModelSelect: { attribute: false },
@@ -38,42 +45,123 @@ export class PiAgentSessionHost extends LitElement {
 	hasInterruptedPrompt = false;
 	sessions: SessionSummary[] = [];
 	selectedSessionId = "";
+	selectedModelKey = "";
+	selectedWorkspaceAvailable = false;
+	sidebarCollapsed = false;
 	changedFileCount = 0;
 	activityEventCount = 0;
 	onOpenWorkbench: (panel: "overview") => void = () => {};
+	onCreateSession: () => void = () => {};
 	onSessionAction: (action: "abort" | "stop") => void = () => {};
+	onToggleSidebar: () => void = () => {};
 	onResumeInterrupted: () => void = () => {};
 	onSelectSession: (sessionId: string) => void = () => {};
 	onModelSelect: () => void = () => {};
 	private configuredChatSession: RemotePiAgentSession | undefined;
+	private composerPlaceholderObserver: MutationObserver | undefined;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
 	}
 
+	override disconnectedCallback(): void {
+		this.composerPlaceholderObserver?.disconnect();
+		this.composerPlaceholderObserver = undefined;
+		super.disconnectedCallback();
+	}
+
 	protected override updated(changedProperties: PropertyValues<this>): void {
 		if (changedProperties.has("remoteSession")) {
 			this.configuredChatSession = undefined;
+			this.composerPlaceholderObserver?.disconnect();
+			this.composerPlaceholderObserver = undefined;
 		}
 		void this.configureChatPanel();
 	}
 
 	protected override render(): TemplateResult {
 		return html`
-			<div class="header">
-				<div class="chat-title">
-					<h2 class="truncate">${this.selectedSessionTitle || "No session selected"}</h2>
-					<div class="muted truncate">${this.selectedWorkspacePath || "Add a project to begin"}</div>
-				</div>
+			<div class="header ${this.sidebarCollapsed ? "sidebar-hidden" : ""}">
+				${
+					this.sidebarCollapsed
+						? html`
+								<div class="chat-identity sidebar-hidden">
+									${this.renderSidebarToggle()}
+									<div class="main-mark" aria-hidden="true">π</div>
+									<div class="main-chat-title">
+										<h2 class="truncate">Pi Agent Web</h2>
+									</div>
+								</div>
+							`
+						: html`
+								<div class="chat-identity" aria-label="Pi Agent Web">
+									<div class="main-mark" aria-hidden="true">π</div>
+									<div class="main-chat-title">
+										<h2 class="truncate">Pi Agent Web</h2>
+									</div>
+								</div>
+							`
+				}
 				<div class="chat-actions">
-					<span class="chip ${this.selectedSessionStatus === "streaming" ? "live" : ""}">${this.selectedSessionStatus}</span>
-					<button class="ghost" @click=${() => this.onOpenWorkbench("overview")}>Workbench</button>
-					<button class="ghost" @click=${this.onResumeInterrupted} ?disabled=${!this.hasInterruptedPrompt}>Resume</button>
-					<button class="ghost" @click=${() => this.onSessionAction("abort")} ?disabled=${!this.selectedSessionTitle}>Abort</button>
-					<button class="ghost" @click=${() => this.onSessionAction("stop")} ?disabled=${!this.selectedSessionTitle}>Stop</button>
+					${this.renderStatusChip()}
+					<button
+						class="ghost workbench-trigger"
+						title="Workbench"
+						aria-label="Workbench"
+						@click=${() => this.onOpenWorkbench("overview")}
+					>
+						<span class="dot-menu" aria-hidden="true"><span></span><span></span><span></span></span>
+					</button>
+					<button class="ghost model-settings" title="Models" aria-label="Models" @click=${this.onModelSelect}>
+						Models
+					</button>
+					<button
+						class="primary new-chat"
+						title=${this.selectedWorkspaceAvailable ? "Create a new chat" : "Select a workspace first"}
+						@click=${this.onCreateSession}
+						?disabled=${!this.selectedWorkspaceAvailable}
+					>
+						New Chat
+					</button>
+					${this.renderRunControls()}
 				</div>
 			</div>
 			${this.renderCenter()}
+		`;
+	}
+
+	private renderSidebarToggle(): TemplateResult {
+		return html`
+			<button
+				class="sidebar-toggle"
+				title="Show sidebar"
+				aria-label="Show sidebar"
+				aria-expanded="false"
+				@click=${this.onToggleSidebar}
+			>
+				<span class="hamburger" aria-hidden="true"><span></span><span></span><span></span></span>
+			</button>
+		`;
+	}
+
+	private renderStatusChip(): TemplateResult {
+		if (this.selectedSessionStatus === "idle") return html``;
+		return html`<span class="chip ${this.selectedSessionStatus === "streaming" ? "live" : ""}">${this.selectedSessionStatus}</span>`;
+	}
+
+	private renderRunControls(): TemplateResult {
+		if (!this.selectedSessionTitle) return html``;
+		if (this.selectedSessionStatus !== "streaming" && !this.hasInterruptedPrompt) return html``;
+		return html`
+			${this.hasInterruptedPrompt ? html`<button class="ghost" @click=${this.onResumeInterrupted}>Resume</button>` : ""}
+			${
+				this.selectedSessionStatus === "streaming"
+					? html`
+							<button class="ghost" @click=${() => this.onSessionAction("abort")}>Abort</button>
+							<button class="ghost" @click=${() => this.onSessionAction("stop")}>Stop</button>
+						`
+					: ""
+			}
 		`;
 	}
 
@@ -84,7 +172,7 @@ export class PiAgentSessionHost extends LitElement {
 				isSessionHydrating: this.sessionHydrating,
 			});
 			return html`
-				<section>
+				<section class="empty-host">
 					${renderSessionOverview({
 						sessions: this.sessions,
 						selectedSessionId: this.selectedSessionId,
@@ -95,8 +183,19 @@ export class PiAgentSessionHost extends LitElement {
 						onSelectSession: this.onSelectSession,
 					})}
 					<div class="empty">
+						<div class="empty-mark" aria-hidden="true">π</div>
 						<h2>${emptyState.title}</h2>
-						<div>${emptyState.description}</div>
+						<div class="empty-description">${emptyState.description}</div>
+						<div class="composer-preview-shell" aria-hidden="true">
+							<div class="composer-preview">
+								<button class="composer-preview-add" aria-label="Add context" disabled></button>
+								<div class="composer-placeholder"></div>
+								<button class="composer-preview-send" aria-label="Send message" disabled></button>
+							</div>
+							<div class="composer-preview-footer">
+								<span class="composer-preview-pill">${this.emptyComposerModelLabel}</span>
+							</div>
+						</div>
 					</div>
 				</section>
 			`;
@@ -122,8 +221,32 @@ export class PiAgentSessionHost extends LitElement {
 		if (chatPanel.agentInterface) {
 			chatPanel.agentInterface.enableAttachments = false;
 			chatPanel.agentInterface.enableModelSelector = true;
-			chatPanel.agentInterface.enableThinkingSelector = true;
+			chatPanel.agentInterface.enableThinkingSelector = false;
 		}
+		await chatPanel.updateComplete;
+		this.syncActiveComposerPlaceholder();
+		this.composerPlaceholderObserver?.disconnect();
+		this.composerPlaceholderObserver = new MutationObserver(() => this.syncActiveComposerPlaceholder());
+		this.composerPlaceholderObserver.observe(chatPanel, {
+			childList: true,
+			subtree: true,
+			attributes: true,
+			attributeFilter: ["placeholder"],
+		});
+	}
+
+	private syncActiveComposerPlaceholder(): void {
+		const textarea = this.querySelector("message-editor textarea") as HTMLTextAreaElement | null;
+		if (!textarea) return;
+		if (textarea.placeholder !== ACTIVE_COMPOSER_PLACEHOLDER) {
+			textarea.placeholder = ACTIVE_COMPOSER_PLACEHOLDER;
+		}
+	}
+
+	private get emptyComposerModelLabel(): string {
+		if (!this.selectedModelKey) return "gpt-5.3-codex";
+		const modelId = this.selectedModelKey.split("/").at(-1);
+		return modelId || this.selectedModelKey;
 	}
 }
 

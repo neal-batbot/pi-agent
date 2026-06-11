@@ -40,6 +40,7 @@ const files = await readFiles({
 	workbenchRoutesTest: "test/workbench-routes.test.ts",
 	sessionHistory: "src/server/session-history.ts",
 	sessionHost: "src/client/components/session-host.ts",
+	projectNav: "src/client/components/project-nav.ts",
 	sessionActions: "src/client/session-actions.ts",
 	sessionActionsTest: "test/session-actions.test.ts",
 	remoteDaemonEventState: "src/client/remote-daemon-event-state.ts",
@@ -210,6 +211,219 @@ const checks = [
 		"browser e2e must prove optimistic user prompts render before a slow prompt response completes",
 	],
 	[
+			files.browserE2e.includes("assertShellVisualContract") &&
+			files.browserE2e.includes("assertActiveChatVisualContract") &&
+			files.browserE2e.includes("assertThreadRailDensity") &&
+			files.browserE2e.includes("assertWorkbenchAvoidsChatInput") &&
+			files.browserE2e.includes("pageConsoleIssues") &&
+			files.browserE2e.includes('text.startsWith("Failed to load resource: the server responded with a status of ")') &&
+			files.browserE2e.includes("Expected browser e2e to stay console-clean") &&
+			files.browserE2e.includes("assertDesktopCollapsedShellVisualContract") &&
+			files.browserE2e.includes("assertMobileSidebarVisualContract") &&
+			files.browserE2e.includes("Expected desktop collapsed mini sidebar rail") &&
+			files.clientApp.includes("flex: 0 0 36px") &&
+			!files.clientApp.includes(".rail") &&
+			!files.clientApp.includes("rail-button") &&
+			!files.clientApp.includes("primary.subtle") &&
+			files.browserE2e.includes('readSessionHost(".empty h2")') &&
+			files.browserE2e.includes('readSessionHost(".composer-preview")') &&
+			files.browserE2e.includes("Unexpected open-sidebar topbar brand metrics") &&
+			files.browserE2e.includes("Unexpected New Chat metrics") &&
+			files.browserE2e.includes("Unexpected search icon metrics") &&
+			files.browserE2e.includes("Unexpected sidebar section rail metrics") &&
+			files.browserE2e.includes("Unexpected sidebar toggle metrics") &&
+			files.browserE2e.includes("Unexpected sidebar toggle icon metrics") &&
+			files.browserE2e.includes('metrics.sidebarTitle.text !== "Threads"') &&
+			files.browserE2e.includes('metrics.sidebarTitle.fontSize !== "12px"') &&
+			files.browserE2e.includes('metrics.sidebarTitle.lineHeight !== "16px"') &&
+			files.browserE2e.includes("Expected collapsed desktop sidebar toggle to expose show semantics") &&
+			files.browserE2e.includes("Unexpected sidebar refresh metrics") &&
+			files.browserE2e.includes("Unexpected sidebar footer metrics") &&
+			files.browserE2e.includes("Sidebar overflow exceeded the Chat LangChain footer tolerance") &&
+			files.clientApp.includes("height: 139px") &&
+			files.browserE2e.includes("Expected active message editor to expose a 76px input row plus footer controls") &&
+			files.browserE2e.includes("Expected centered 768px active message shell") &&
+			files.browserE2e.includes("Expected active message content to align with the 768px shell") &&
+			files.browserE2e.includes("Expected active chat host to keep the Chat LangChain flat dark plane") &&
+			files.browserE2e.includes("Expected mobile active composer shell to keep the Chat LangChain 366px rail") &&
+			files.browserE2e.includes("Expected mobile active message shell to align with the Chat LangChain rail") &&
+			files.browserE2e.includes("Thread rail exposed idle status chips") &&
+			files.browserE2e.includes("Thread rail rows drifted away from compact Chat LangChain density") &&
+			files.browserE2e.includes("Thread rail title text is too inset for Chat LangChain density") &&
+			files.browserE2e.includes("Thread rail row gaps are too loose for Chat LangChain density") &&
+			files.browserE2e.includes("Thread rail action controls must render as CSS dots") &&
+			files.browserE2e.includes("Thread rail hidden actions must not create invisible pointer targets") &&
+			files.browserE2e.includes("Thread rail hidden actions must stay out of the initial accessibility tree") &&
+			files.browserE2e.includes("Unexpected sidebar empty thread rail metrics") &&
+			files.browserE2e.includes("Unexpected sidebar empty thread title metrics") &&
+			files.projectNav.includes("Start chatting to see your threads here!") &&
+			files.browserE2e.includes("Workbench overlaps the chat surface") &&
+			files.browserE2e.includes("Workbench drawer must use the Chat LangChain panel plane") &&
+			files.browserE2e.includes("Expected 224px sidebar") &&
+			files.browserE2e.includes("Expected 64px topbar") &&
+			files.clientApp.includes("grid-template-columns: 224px minmax(0, 1fr)") &&
+			files.clientApp.includes("--brand: #8fded4") &&
+			files.clientApp.includes("-webkit-font-smoothing: antialiased") &&
+			files.clientApp.includes("grid-template-columns: 64px minmax(0, 1fr)") &&
+			files.clientApp.includes(".shell.sidebar-collapsed .sidebar > .header") &&
+			files.clientApp.includes(".shell.sidebar-collapsed .chat-identity.sidebar-hidden") &&
+			files.clientApp.includes("text-transform: uppercase") &&
+			files.clientApp.includes("letter-spacing: 0.6px") &&
+			files.clientApp.includes("translateY(-1px)") &&
+			files.clientApp.includes("background: var(--bg)") &&
+			files.clientApp.includes("scrollbar-width: thin") &&
+			files.clientApp.includes("scrollbar-width: none") &&
+			files.clientApp.includes("box-shadow: 0 1px 0 var(--panel)") &&
+			files.clientApp.includes("flex: 1 1 0") &&
+			files.clientApp.includes("padding: 8px 12px 58px") &&
+			files.clientApp.includes("mask-image: linear-gradient(to bottom, #000 calc(100% - 34px), transparent)") &&
+			files.browserE2e.includes("Sidebar nav should paint over the footer boundary seam") &&
+			files.browserE2e.includes("Sidebar nav must keep a bottom fade buffer above the footer") &&
+			files.browserE2e.includes("Sidebar nav scroll region must end before the fixed footer") &&
+			files.clientApp.includes("::-webkit-scrollbar-thumb") &&
+			files.clientApp.includes(".sidebar-refresh") &&
+			files.clientApp.includes(".refresh-mark") &&
+			files.clientApp.includes("left: 54px") &&
+			files.clientApp.includes("opacity: 0") &&
+			files.clientApp.includes("pointer-events: none") &&
+			files.clientApp.includes(".sidebar > .header:hover .sidebar-refresh") &&
+			files.clientApp.includes("transform: translateY(1px)") &&
+			files.clientApp.includes("z-index: 1") &&
+			files.browserE2e.includes("Sidebar footer must stay opaque above the thread rail") &&
+			files.clientApp.includes(".resource-link:nth-child(n + 2)") &&
+			files.browserE2e.includes("expectedResourceLinkYs = [852, 895, 939]") &&
+			files.clientApp.includes("grid-template-columns: 32px minmax(0, 1fr)") &&
+			files.browserE2e.includes("labelHeight !== 28") &&
+			files.clientApp.includes("line-height: 15px") &&
+			files.clientApp.includes("line-height: 13px") &&
+			files.browserE2e.includes("titleHeight !== 15 || link.subtitleHeight !== 13") &&
+			files.browserE2e.includes('resourceLinkIconSizes.join(",") !== "24px/24px,12px/12px,12px/12px"') &&
+			files.projectNav.includes("package-link") &&
+			files.projectNav.includes("action-link") &&
+			files.projectNav.includes("docs-link") &&
+			files.projectNav.includes("Package Catalog") &&
+			files.projectNav.includes("Extensions & Skills") &&
+			files.projectNav.includes("Action Palette") &&
+			files.projectNav.includes("Commands & Tools") &&
+			files.projectNav.includes("Documentation") &&
+			files.projectNav.includes("Pi Docs") &&
+			files.clientApp.includes("min-height: 44px") &&
+			files.clientApp.includes("padding: 8px 12px 58px") &&
+			files.clientApp.includes("thread-action-dots") &&
+			files.clientApp.includes(".chat-identity:not(.sidebar-hidden)") &&
+			files.clientApp.includes("justify-content: space-between") &&
+			files.clientApp.includes("width: 200px") &&
+			files.sessionHost.includes("Pi Agent Web") &&
+			files.sessionHost.includes("π") &&
+			files.browserE2e.includes('text.includes("Pi Pi Agent Web")') &&
+			files.clientApp.includes("width: 122px") &&
+			files.clientApp.includes("color-mix(in oklch, var(--brand) 22%, transparent)") &&
+			files.browserE2e.includes('metrics.newChat.backgroundImage !== "none"') &&
+			files.clientApp.includes(".chat-actions .new-chat::before") &&
+			files.browserE2e.includes('metrics.newChat.beforeWidth !== "16px"') &&
+			files.clientApp.includes("model-settings") &&
+			files.clientApp.includes("width: 71px") &&
+			files.sessionHost.includes('class="ghost model-settings"') &&
+			files.clientApp.includes("dot-menu") &&
+			files.clientApp.includes("border: 0") &&
+			files.sessionHost.includes('class="dot-menu"') &&
+			files.clientApp.includes("grid-template-columns: 24px minmax(0, 1fr)") === false &&
+			files.clientApp.includes('[class~="p-4"]') &&
+			files.clientApp.includes("padding-right: 0") &&
+			files.clientApp.includes(".shell.workbench-open .agent-host pi-chat-panel") &&
+			files.clientApp.includes("calc(100vw - 224px - 490px)") &&
+			files.clientApp.includes("background: var(--panel)") &&
+			files.clientApp.includes("width: min(768px, calc(100% - 40px))") &&
+			files.sessionHost.includes('class="empty-mark"') &&
+			files.sessionHost.includes("composer-preview-shell") &&
+			files.sessionHost.includes("composer-preview-add") &&
+			files.sessionHost.includes("composer-preview-send") &&
+			!files.sessionHost.includes("composer-preview-model") &&
+			!files.clientApp.includes("composer-preview-model") &&
+			files.clientApp.includes("grid-template-rows: 76px 36px") &&
+			files.clientApp.includes("border: 2px solid color-mix(in oklch, var(--brand) 46%, transparent)") &&
+			files.browserE2e.includes("Unexpected empty mark metrics") &&
+			files.browserE2e.includes('metrics.emptyTitle.text !== "What can I help with?"') &&
+			files.browserE2e.includes("Unexpected composer preview shell metrics") &&
+			files.browserE2e.includes('metrics.composerPreview.background !== "rgb(6, 6, 6)"') &&
+			files.browserE2e.includes('metrics.composerPreview.radius !== "16px"') &&
+			files.browserE2e.includes("Expected empty composer preview placeholder to stay blank like Chat LangChain") &&
+			files.browserE2e.includes("Unexpected empty composer footer metrics") &&
+			files.browserE2e.includes("Unexpected empty composer footer pill metrics") &&
+			files.clientApp.includes(".composer-preview-pill") &&
+			files.browserE2e.includes('metrics.composerPreviewPills[0]?.text !== "gpt-5.3-codex"') &&
+			files.clientApp.includes("justify-content: flex-start") &&
+			files.clientApp.includes("padding: 0 8px") &&
+			files.clientApp.includes("border-radius: 6px") &&
+			files.clientApp.includes("transform: translateY(-2px)") &&
+			files.clientApp.includes("transform: translateY(18px)") &&
+			files.clientApp.includes("color-mix(in oklch, var(--text) 13%, transparent)") &&
+			files.clientApp.includes("height: 48px") &&
+			files.clientApp.includes("transform: translateY(-4px)") &&
+			files.browserE2e.includes("Unexpected empty composer action metrics") &&
+			files.clientApp.includes("top: 270px") &&
+			files.clientApp.includes("grid-template-columns: repeat(3, 161px)") &&
+			files.clientApp.includes("width: 161px") &&
+			files.clientApp.includes("grid-template-columns: repeat(2, 161px)") &&
+			files.browserE2e.includes("Unexpected mobile collapsed brand metrics") &&
+			files.browserE2e.includes("Expected mobile collapsed header to show the product brand like Chat LangChain") &&
+			files.clientApp.includes("MOBILE_SIDEBAR_OPEN_STORAGE_KEY") &&
+			files.clientApp.includes("handleSidebarViewportChange") &&
+			files.clientApp.includes('window.addEventListener("resize", this.handleSidebarViewportChange)') &&
+			files.browserE2e.includes("Expected mobile default sidebar to stay collapsed like Chat LangChain") &&
+			files.browserE2e.includes("Unexpected mobile empty state metrics") &&
+			files.browserE2e.includes('emptyMetrics.emptyTitle.text !== "What can I help with?"') &&
+			files.browserE2e.includes('emptyMetrics.composerPreview.background !== "rgb(6, 6, 6)"') &&
+			files.browserE2e.includes('emptyMetrics.composerPreview.radius !== "16px"') &&
+			files.browserE2e.includes("Unexpected mobile empty composer placeholder metrics") &&
+			files.browserE2e.includes("Unexpected mobile empty composer footer metrics") &&
+			files.browserE2e.includes("Unexpected mobile empty composer action metrics") &&
+			files.browserE2e.includes("Unexpected mobile empty composer footer pill metrics") &&
+			files.clientApp.includes("grid-template-rows: 100px 36px") &&
+			files.browserE2e.includes("Unexpected mobile collapsed topbar action rail metrics") &&
+			files.clientApp.includes("padding-right: 16px") &&
+			files.browserE2e.includes("collapsedMetrics.showToggle.width !== 36") &&
+			files.browserE2e.includes("Expected mobile to hide the Models pill like Chat LangChain") &&
+			files.browserE2e.includes("Unexpected mobile New Chat icon metrics") &&
+			files.clientApp.includes("height: 76px;") &&
+			files.clientApp.includes("color-mix(in oklch, var(--brand) 46%, transparent)") &&
+			files.clientApp.includes("color-mix(in oklch, var(--brand) 56%, transparent)") &&
+			files.browserE2e.includes("Expected lightweight 1px active composer border") &&
+			files.clientApp.includes("0 16px 36px") &&
+			files.browserE2e.includes("Expected restrained active composer shadow") &&
+			files.clientApp.includes("padding-left: 0") &&
+			files.sessionHost.includes("Ask Pi Agent anything about this workspace...") &&
+			files.sessionHost.includes("ACTIVE_COMPOSER_PLACEHOLDER") &&
+			files.sessionHost.includes("syncActiveComposerPlaceholder") &&
+			files.sessionHost.includes("MutationObserver") &&
+			files.clientApp.includes(".agent-host message-editor button") &&
+			files.clientApp.includes('.agent-host message-editor button[class~="w-8"]') &&
+			files.clientApp.includes("right: 16px") &&
+			files.browserE2e.includes("Expected main chat to hide usage telemetry like Chat LangChain") &&
+			files.browserE2e.includes("Expected assistant message usage rows to stay hidden from the main chat") &&
+			files.clientApp.includes("padding: 16px;") &&
+			files.clientApp.includes(".empty-description") &&
+			files.sessionHost.includes('class="empty-host"') &&
+			files.projectNav.includes("sidebar-refresh") &&
+			files.projectNav.includes("refresh-mark") &&
+			files.projectNav.includes('aria-hidden="true"') &&
+			files.clientApp.includes('.agent-host message-editor button[class~="h-8"]:not([class~="w-8"])') &&
+			files.clientApp.includes(".px-2.pb-2.flex.items-center.justify-between > div:first-child") &&
+			files.clientApp.includes(".px-2.pb-2.flex.items-center.justify-between > div:last-child") &&
+			files.sessionHost.includes("chatPanel.agentInterface.enableThinkingSelector = false") &&
+			files.browserE2e.includes("Expected active composer to hide the thinking selector like Chat LangChain") &&
+			files.browserE2e.includes("Expected active composer controls to split model left and send right") &&
+			files.browserE2e.includes("Expected mobile active composer controls to mirror Chat LangChain footer positions") &&
+			files.browserE2e.includes("Expected Chat LangChain-style transparent 36px model composer control") &&
+			files.browserE2e.includes("Expected active composer controls to sit below the input border") &&
+			files.browserE2e.includes("Expected active composer textarea to keep balanced Chat LangChain padding") &&
+			files.browserE2e.includes('metrics.sidebarRefresh.ariaHidden !== "true"') &&
+			files.browserE2e.includes("metrics.sidebarRefresh.tabIndex !== -1") &&
+			files.browserE2e.includes('metrics.sidebarRefresh.text !== ""') &&
+			!files.projectNav.includes("<span class=\"resource-icon\">"),
+		"browser e2e and release checks must preserve the LangChain-style shell, mobile sidebar, centered empty composer, and compact active composer visual contract",
+	],
+	[
 		files.browserE2e.includes("projectCreations") &&
 			files.browserE2e.includes('getByPlaceholder("/path/to/project")') &&
 			files.browserE2e.includes('getByRole("button", { name: "Add project" })') &&
@@ -218,15 +432,15 @@ const checks = [
 	],
 	[
 		files.browserE2e.includes("sessionActions") &&
-			files.browserE2e.includes('getByRole("button", { name: "Archive" })') &&
-			files.browserE2e.includes('getByRole("button", { name: "Restore" })') &&
+			files.browserE2e.includes('.thread-action[title="Archive session"]') &&
+			files.browserE2e.includes('.thread-action[title="Restore session"]') &&
 			files.sessionRoutes.includes('action === "archive"') &&
 			files.sessionRoutes.includes('action === "restore"'),
 		"browser e2e must prove session archive and restore lifecycle actions round-trip through the session API",
 	],
 	[
-		files.browserE2e.includes('getByRole("button", { name: "Abort" })') &&
-			files.browserE2e.includes('getByRole("button", { name: "Stop" })') &&
+		files.browserE2e.includes('filter({ hasText: "Abort run" })') &&
+			files.browserE2e.includes('filter({ hasText: "Stop run" })') &&
 			files.browserE2e.includes("session abort request") &&
 			files.browserE2e.includes("session stop request") &&
 			files.browserE2e.includes("session stop failure request") &&
@@ -349,7 +563,10 @@ const checks = [
 			files.remoteDaemonEventState.includes("defaultExtensionUiValue") &&
 			files.remoteDaemonEventStateTest.includes("opens extension UI requests with the default response value") &&
 			files.clientApp.includes("respondExtensionUiRequest") &&
-			files.extensionRequestDialog.includes("renderExtensionRequestDialog"),
+			files.extensionRequestDialog.includes("renderExtensionRequestDialog") &&
+			files.browserE2e.includes("assertExtensionDialogVisualContract") &&
+			files.clientApp.includes("width: min(420px, calc(100vw - 32px))") &&
+			files.clientApp.includes("grid-template-columns: 1fr 1fr"),
 		"browser e2e must prove extension ctx.ui requests are delivered over session WS, shown as dialogs, and responded through the server API",
 	],
 	[

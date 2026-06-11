@@ -46,7 +46,7 @@ const server = createServer(async (request, response) => {
 				response,
 				200,
 				"text/html",
-				'<!doctype html><html><body><pi-agent-web-app></pi-agent-web-app><script type="module" src="/bundle.js"></script></body></html>',
+				'<!doctype html><html><body style="margin:0"><pi-agent-web-app></pi-agent-web-app><script type="module" src="/bundle.js"></script></body></html>',
 			);
 			return;
 		}
@@ -104,9 +104,25 @@ if (!address || typeof address === "string") throw new Error("Expected a TCP tes
 const browser = await chromium.launch({ headless: true });
 
 try {
-	const page = await browser.newPage();
+	const page = await browser.newPage({ viewport: { width: 1440, height: 982 } });
+	const pageConsoleIssues = [];
+	page.on("console", (message) => {
+		const type = message.type();
+		if (type === "error" || type === "warning") {
+			const text = message.text();
+			if (!text.startsWith("Failed to load resource: the server responded with a status of ")) {
+				pageConsoleIssues.push(`${type}: ${text}`);
+			}
+		}
+	});
+	page.on("pageerror", (error) => {
+		pageConsoleIssues.push(`pageerror: ${error.message}`);
+	});
 	await page.goto(`http://127.0.0.1:${address.port}/`, { waitUntil: "domcontentloaded" });
 	await page.getByPlaceholder("/path/to/project").waitFor({ timeout: 5_000 });
+	await assertShellVisualContract(page);
+	await assertDesktopCollapsedShellVisualContract(page);
+	await assertMobileSidebarVisualContract(browser, address.port);
 	await page.getByText("Projects").waitFor({ timeout: 5_000 });
 	await page.getByPlaceholder("/path/to/project").fill(fixture.project.path);
 	await page.getByRole("button", { name: "Add project" }).click();
@@ -115,28 +131,38 @@ try {
 	if (projectCreation.path !== fixture.project.path) {
 		throw new Error(`Expected project creation path ${fixture.project.path}, got ${projectCreation.path}`);
 	}
-	await page.getByRole("button", { name: "New session" }).waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "New session" }).click();
+	const mainNewChatButton = page.locator(".chat-actions").getByRole("button", { name: "New Chat" });
+	await mainNewChatButton.waitFor({ timeout: 5_000 });
+	await mainNewChatButton.click();
 	await page.getByText("Loading session").waitFor({ timeout: 5_000 });
 	resolveHistory();
 	await page.locator("pi-chat-panel").waitFor({ timeout: 5_000 });
+	await assertActiveChatVisualContract(page);
+	await assertMobileActiveChatVisualContract(page);
 	await page.getByText("Hydrating JSONL history.").waitFor({ state: "detached", timeout: 5_000 });
 	if (fixture.sessions.length !== 1) throw new Error(`Expected one created session, got ${fixture.sessions.length}`);
+	await assertThreadRailDensity(page);
 	const sessionNavItem = page.locator(".sidebar .item").filter({ hasText: "New session" }).first();
-	await sessionNavItem.getByRole("button", { name: "Archive" }).click();
+	const sessionNavAction = sessionNavItem.locator(".thread-action");
+	await sessionNavItem.hover();
+	await sessionNavAction.click();
 	await waitFor(() => fixture.sessionActions.includes("archive"), "session archive request");
-	await sessionNavItem.getByRole("button", { name: "Restore" }).waitFor({ timeout: 5_000 });
-	await sessionNavItem.getByRole("button", { name: "Restore" }).click();
+	await sessionNavItem.locator('.thread-action[title="Restore session"]').waitFor({ timeout: 5_000 });
+	await sessionNavItem.hover();
+	await sessionNavAction.click();
 	await waitFor(() => fixture.sessionActions.includes("restore"), "session restore request");
-	await sessionNavItem.getByRole("button", { name: "Archive" }).waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Abort" }).click();
+	await sessionNavItem.locator('.thread-action[title="Archive session"]').waitFor({ timeout: 5_000 });
+	await page.getByRole("button", { name: "Workbench" }).click();
+	await page.locator(".workbench").getByRole("button", { name: "Actions" }).click();
+	await page.locator(".panel-card").filter({ hasText: "Abort run" }).getByRole("button", { name: "Run" }).click();
 	await waitFor(() => fixture.sessionActions.includes("abort"), "session abort request");
-	await page.locator(".chat-actions").filter({ hasText: "idle" }).waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Stop" }).click();
+	await page.locator(".chat-actions").getByRole("button", { name: "Abort" }).waitFor({ state: "detached", timeout: 5_000 });
+	await page.locator(".panel-card").filter({ hasText: "Stop run" }).getByRole("button", { name: "Run" }).click();
 	await waitFor(() => fixture.sessionActions.includes("stop"), "session stop request");
 	await page.locator(".chat-actions").filter({ hasText: "stopped" }).waitFor({ timeout: 5_000 });
+	await assertWorkbenchAvoidsChatInput(page);
 	fixture.failNextStop = true;
-	await page.getByRole("button", { name: "Stop" }).click();
+	await page.locator(".panel-card").filter({ hasText: "Stop run" }).getByRole("button", { name: "Run" }).click();
 	await waitFor(() => fixture.sessionActionFailures.includes("stop"), "session stop failure request");
 	await page.getByRole("button", { name: "Timeline" }).click();
 	await page.locator(".activity-row").filter({ hasText: "Session stop failed" }).filter({ hasText: "stop unavailable" }).waitFor({
@@ -156,6 +182,7 @@ try {
 	await waitFor(() => webSockets.size > 0, "session event WebSocket");
 	broadcastExtensionUiRequest(fixture);
 	await page.getByRole("dialog", { name: "Choose runtime mode" }).waitFor({ timeout: 5_000 });
+	await assertExtensionDialogVisualContract(page);
 	await page.getByText("Extension needs a runtime mode.").waitFor({ timeout: 5_000 });
 	await page.locator(".modal select").selectOption("safe");
 	await page.getByRole("button", { name: "Send" }).click();
@@ -206,7 +233,7 @@ try {
 	await page.getByRole("button", { name: "Artifacts" }).click();
 	await page.getByRole("heading", { name: "Artifact activity" }).waitFor({ timeout: 5_000 });
 	await page.getByText("create demo-artifact.html").waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Actions" }).click();
+	await page.locator(".workbench").getByRole("button", { name: "Actions" }).click();
 	await page.getByText("Plugin diagnostics").waitFor({ timeout: 5_000 });
 	await page.getByText("invalid-plugin").waitFor({ timeout: 5_000 });
 	await page.getByText("Plugin manifest apiVersion must be 1").waitFor({ timeout: 5_000 });
@@ -222,7 +249,7 @@ try {
 	}
 	await page.getByRole("button", { name: "Timeline" }).click();
 	await page.getByText("Fixture Plugin / Workspace Info").waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Actions" }).click();
+	await page.locator(".workbench").getByRole("button", { name: "Actions" }).click();
 	page.once("dialog", async (dialog) => {
 		if (!dialog.message().includes("Run trusted plugin action Fixture Plugin / Summarize?")) {
 			throw new Error(`Unexpected plugin action trust dialog: ${dialog.message()}`);
@@ -241,7 +268,7 @@ try {
 	await page.getByText("Fixture Plugin / Summarize").waitFor({ timeout: 5_000 });
 
 	const prompt = "Browser E2E optimistic prompt";
-	const textarea = page.getByPlaceholder("Type a message...");
+	const textarea = page.getByPlaceholder("Ask Pi Agent anything about this workspace...");
 	await textarea.waitFor({ timeout: 5_000 });
 	await textarea.fill(prompt);
 	await textarea.press("Enter");
@@ -336,7 +363,7 @@ try {
 	if (installBody.trustAccepted !== true) throw new Error("Expected package install trustAccepted true");
 	await page.getByText("completed").waitFor({ timeout: 5_000 });
 	await page.locator(".resource-row").filter({ hasText: "SKILL.md" }).waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Actions" }).click();
+	await page.locator(".workbench").getByRole("button", { name: "Actions" }).click();
 	const extensionActionCard = page
 		.locator(".panel-card")
 		.filter({ hasText: "extension.ts" })
@@ -382,7 +409,7 @@ try {
 	await installedPackageCard.getByRole("button", { name: "Disable" }).click();
 	await waitFor(() => fixture.packageActionBodies.some((body) => body.action === "disable"), "package disable request");
 	await installedPackageCard.locator(".chip").filter({ hasText: "disabled" }).waitFor({ timeout: 5_000 });
-	await page.getByRole("button", { name: "Actions" }).click();
+	await page.locator(".workbench").getByRole("button", { name: "Actions" }).click();
 	const disabledSkillActionCard = page.locator(".panel-card").filter({ hasText: "SKILL.md" }).filter({ hasText: "npm:pi-browser-e2e-skill" });
 	await disabledSkillActionCard.getByRole("button", { name: "Disabled" }).waitFor({ timeout: 5_000 });
 	if (await disabledSkillActionCard.getByRole("button", { name: "Use" }).count()) {
@@ -419,9 +446,12 @@ try {
 	await installedPackageCard.getByRole("button", { name: "Remove" }).click();
 	await waitFor(() => fixture.packageActionBodies.some((body) => body.action === "remove"), "package remove request");
 	await page.getByText("No packages installed in this scope.").waitFor({ timeout: 5_000 });
+	if (pageConsoleIssues.length > 0) {
+		throw new Error(`Expected browser e2e to stay console-clean, got ${JSON.stringify(pageConsoleIssues)}`);
+	}
 
 	console.log(
-		"Pi Agent Web browser e2e smoke passed (Add project -> workspace -> New session -> archive/restore -> abort/stop -> hydrate -> extension UI request -> model selector -> reload restore -> write preview -> overview -> diff viewer -> terminal activity -> artifact activity -> plugin diagnostics -> trusted plugin panel/action -> optimistic prompt -> package catalog pagination -> package job cancel -> privileged extension trust prompt -> package details -> runtime skill/prompt/command actions -> disabled runtime resource guard -> trusted package install/manage).",
+		"Pi Agent Web browser e2e smoke passed (Add project -> workspace -> New Chat -> archive/restore -> abort/stop -> hydrate -> extension UI request -> model selector -> reload restore -> write preview -> overview -> diff viewer -> terminal activity -> artifact activity -> plugin diagnostics -> trusted plugin panel/action -> optimistic prompt -> package catalog pagination -> package job cancel -> privileged extension trust prompt -> package details -> runtime skill/prompt/command actions -> disabled runtime resource guard -> trusted package install/manage).",
 	);
 } finally {
 	await browser.close();
@@ -1035,6 +1065,993 @@ async function waitFor(predicate, description) {
 		await new Promise((resolvePromise) => setTimeout(resolvePromise, 10));
 	}
 	throw new Error(`Timed out waiting for ${description}`);
+}
+
+async function assertShellVisualContract(page) {
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const sessionHost = root.querySelector("pi-agent-session-host");
+		if (!sessionHost) throw new Error("Expected pi-agent-session-host");
+		const read = (selector) => {
+			const element = root.querySelector(selector);
+			if (!element) throw new Error(`Expected element ${selector}`);
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			const icon = element.querySelector(".refresh-mark");
+			const iconRect = icon?.getBoundingClientRect();
+			return {
+				ariaHidden: element.getAttribute("aria-hidden") || "",
+				background: style.backgroundColor,
+				backgroundImage: style.backgroundImage,
+				borderWidth: style.borderWidth,
+				boxShadow: style.boxShadow,
+				beforeHeight: getComputedStyle(element, "::before").height,
+				beforeWidth: getComputedStyle(element, "::before").width,
+				display: style.display,
+				fontSize: style.fontSize,
+				height: Math.round(rect.height),
+				iconHeight: iconRect ? Math.round(iconRect.height) : 0,
+				iconWidth: iconRect ? Math.round(iconRect.width) : 0,
+				lineHeight: style.lineHeight,
+				maskImage: style.maskImage,
+				paddingBottom: style.paddingBottom,
+				pointerEvents: style.pointerEvents,
+				scrollHeight: element.scrollHeight,
+				clientHeight: element.clientHeight,
+				tabIndex: element instanceof HTMLElement ? element.tabIndex : 0,
+				text: element.textContent?.trim().replace(/\s+/g, " ") || "",
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+				zIndex: style.zIndex,
+			};
+		};
+		const readSessionHost = (selector) => {
+			const element = sessionHost.querySelector(selector);
+			if (!element) throw new Error(`Expected session host element ${selector}`);
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				background: style.backgroundColor,
+				borderWidth: style.borderWidth,
+				boxShadow: style.boxShadow,
+				height: Math.round(rect.height),
+				radius: style.borderRadius,
+				text: element.textContent?.trim() || "",
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+			};
+		};
+			return {
+				brand: getComputedStyle(root.host).getPropertyValue("--brand").trim(),
+				chatIdentity: read(".chat-identity"),
+				composerPreviewActions: [...sessionHost.querySelectorAll(".composer-preview button")].map((element) => {
+					const before = getComputedStyle(element, "::before");
+					const style = getComputedStyle(element);
+					const rect = element.getBoundingClientRect();
+					return {
+						background: style.backgroundColor,
+						borderWidth: style.borderWidth,
+						beforeHeight: before.height,
+						beforeWidth: before.width,
+						color: style.color,
+						height: Math.round(rect.height),
+						radius: style.borderRadius,
+						text: element.textContent?.trim() || "",
+						width: Math.round(rect.width),
+						x: Math.round(rect.x),
+						y: Math.round(rect.y),
+					};
+				}),
+				composerPreview: readSessionHost(".composer-preview"),
+				composerPreviewFooter: readSessionHost(".composer-preview-footer"),
+				composerPreviewPlaceholder: readSessionHost(".composer-placeholder"),
+				composerPreviewPills: [...sessionHost.querySelectorAll(".composer-preview-footer span")].map((element) => {
+					const rect = element.getBoundingClientRect();
+					const style = getComputedStyle(element);
+					return {
+						background: style.backgroundColor,
+						borderWidth: style.borderWidth,
+						height: Math.round(rect.height),
+						justifyContent: style.justifyContent,
+						paddingLeft: style.paddingLeft,
+						radius: style.borderRadius,
+						text: element.textContent?.trim() || "",
+						width: Math.round(rect.width),
+						x: Math.round(rect.x),
+						y: Math.round(rect.y),
+					};
+				}),
+				composerPreviewShell: readSessionHost(".composer-preview-shell"),
+				emptyMark: readSessionHost(".empty-mark"),
+				emptyTitle: readSessionHost(".empty h2"),
+				hostBackground: getComputedStyle(root.host).backgroundColor,
+				header: read(".chat > .header"),
+				modelSettings: read(".chat-actions .model-settings"),
+				newChat: read(".chat-actions .new-chat"),
+				workbenchTrigger: read(".chat-actions .workbench-trigger"),
+				resourceLinks: [...root.querySelectorAll(".sidebar-links .resource-link")].map((element) => {
+				const rect = element.getBoundingClientRect();
+				const label = element.querySelector("span");
+				if (!label) throw new Error("Expected resource link label");
+				const labelRect = label.getBoundingClientRect();
+				const titleRect = label.querySelector("strong")?.getBoundingClientRect();
+				const subtitleRect = label.querySelector(".muted")?.getBoundingClientRect();
+				const before = getComputedStyle(element, "::before");
+				return {
+					iconHeight: before.height,
+					iconWidth: before.width,
+					height: Math.round(rect.height),
+					labelHeight: Math.round(labelRect.height),
+					labelX: Math.round(labelRect.x),
+					subtitleHeight: subtitleRect ? Math.round(subtitleRect.height) : 0,
+					text: element.textContent?.trim().replace(/\s+/g, " ") || "",
+					titleHeight: titleRect ? Math.round(titleRect.height) : 0,
+					width: Math.round(rect.width),
+					x: Math.round(rect.x),
+					y: Math.round(rect.y),
+				};
+			}),
+			search: read(".thread-search input"),
+			searchMark: read(".search-mark"),
+			navStack: read(".nav-stack"),
+			sectionRail: read(".nav-stack > .section"),
+			sidebar: read(".sidebar"),
+			sidebarLinks: read(".sidebar-links"),
+			sidebarToggle: read(".sidebar > .header .sidebar-toggle"),
+			sidebarToggleIcon: read(".sidebar > .header .hamburger"),
+			sidebarTitle: read(".sidebar > .header h1"),
+			sidebarRefresh: read(".sidebar-refresh"),
+			threadEmpty: read(".thread-empty"),
+			threadEmptyTitle: read(".thread-empty strong"),
+		};
+	});
+		if (metrics.hostBackground !== "rgb(3, 3, 3)") {
+			throw new Error(`Expected dark shell background rgb(3, 3, 3), got ${metrics.hostBackground}`);
+		}
+		if (metrics.brand !== "#8fded4") {
+			throw new Error(`Expected LangChain-style teal accent #8fded4, got ${metrics.brand}`);
+		}
+	if (metrics.sidebar.width !== 224) throw new Error(`Expected 224px sidebar, got ${metrics.sidebar.width}`);
+	if (metrics.sidebar.scrollHeight > metrics.sidebar.clientHeight + 2) {
+		throw new Error(`Sidebar overflow exceeded the Chat LangChain footer tolerance ${JSON.stringify(metrics.sidebar)}`);
+	}
+	if (metrics.header.height !== 64) throw new Error(`Expected 64px topbar, got ${metrics.header.height}`);
+	if (
+		metrics.chatIdentity.display !== "grid" ||
+		!metrics.chatIdentity.text.includes("Pi Agent Web") ||
+		metrics.chatIdentity.text.includes("Pi Pi Agent Web") ||
+		metrics.chatIdentity.x !== 248 ||
+		metrics.chatIdentity.y !== 16 ||
+		metrics.chatIdentity.width !== 200 ||
+		metrics.chatIdentity.height !== 32
+	) {
+		throw new Error(`Unexpected open-sidebar topbar brand metrics ${JSON.stringify(metrics.chatIdentity)}`);
+	}
+		if (
+			!isWithin(metrics.workbenchTrigger.x, 1163, 1) ||
+			metrics.workbenchTrigger.y !== 16 ||
+			metrics.workbenchTrigger.width !== 36 ||
+			metrics.workbenchTrigger.height !== 32 ||
+			metrics.workbenchTrigger.borderWidth !== "0px"
+		) {
+			throw new Error(`Unexpected Workbench trigger metrics ${JSON.stringify(metrics.workbenchTrigger)}`);
+		}
+		if (
+			!isWithin(metrics.modelSettings.x, 1211, 1) ||
+			metrics.modelSettings.y !== 13 ||
+			metrics.modelSettings.width !== 71 ||
+			metrics.modelSettings.height !== 38
+		) {
+			throw new Error(`Unexpected Models pill metrics ${JSON.stringify(metrics.modelSettings)}`);
+		}
+		if (
+		!isWithin(metrics.newChat.x, 1294, 1) ||
+		metrics.newChat.y !== 13 ||
+		metrics.newChat.width !== 122 ||
+		metrics.newChat.height !== 38 ||
+		metrics.newChat.backgroundImage !== "none" ||
+		metrics.newChat.beforeWidth !== "16px" ||
+		metrics.newChat.beforeHeight !== "16px"
+	) {
+		throw new Error(`Unexpected New Chat metrics ${JSON.stringify(metrics.newChat)}`);
+	}
+	if (
+		metrics.sidebarTitle.x !== 149 ||
+		metrics.sidebarTitle.y !== 23 ||
+		metrics.sidebarTitle.width !== 62 ||
+		metrics.sidebarTitle.height !== 16 ||
+		metrics.sidebarTitle.text !== "Threads" ||
+		metrics.sidebarTitle.fontSize !== "12px" ||
+		metrics.sidebarTitle.lineHeight !== "16px"
+	) {
+		throw new Error(`Unexpected sidebar title metrics ${JSON.stringify(metrics.sidebarTitle)}`);
+	}
+	if (
+		metrics.sidebarToggle.x !== 12 ||
+		metrics.sidebarToggle.y !== 13 ||
+		metrics.sidebarToggle.width !== 36 ||
+		metrics.sidebarToggle.height !== 36 ||
+		metrics.sidebarToggle.borderWidth !== "0px"
+	) {
+		throw new Error(`Unexpected sidebar toggle metrics ${JSON.stringify(metrics.sidebarToggle)}`);
+	}
+	if (
+		metrics.sidebarToggleIcon.x !== 22 ||
+		metrics.sidebarToggleIcon.y !== 23 ||
+		metrics.sidebarToggleIcon.width !== 16 ||
+		metrics.sidebarToggleIcon.height !== 16
+	) {
+		throw new Error(`Unexpected sidebar toggle icon metrics ${JSON.stringify(metrics.sidebarToggleIcon)}`);
+	}
+	if (
+		metrics.sidebarRefresh.x !== 54 ||
+			metrics.sidebarRefresh.y !== 16 ||
+			metrics.sidebarRefresh.width !== 32 ||
+			metrics.sidebarRefresh.borderWidth !== "0px" ||
+			metrics.sidebarRefresh.pointerEvents !== "none" ||
+			metrics.sidebarRefresh.ariaHidden !== "true" ||
+			metrics.sidebarRefresh.tabIndex !== -1 ||
+			metrics.sidebarRefresh.text !== "" ||
+			metrics.sidebarRefresh.iconWidth !== 15 ||
+			metrics.sidebarRefresh.iconHeight !== 15
+		) {
+		throw new Error(`Unexpected sidebar refresh metrics ${JSON.stringify(metrics.sidebarRefresh)}`);
+	}
+	const resourceLinkYs = metrics.resourceLinks.map((link) => link.y);
+	const resourceLinkIconSizes = metrics.resourceLinks.map((link) => `${link.iconWidth}/${link.iconHeight}`);
+	const resourceLinkTexts = metrics.resourceLinks.map((link) => link.text);
+	const expectedResourceLinkYs = [852, 895, 939];
+	const expectedResourceLinkTexts = [
+		"Package CatalogExtensions & Skills",
+		"Action PaletteCommands & Tools",
+		"DocumentationPi Docs",
+	];
+	if (
+			metrics.sidebarLinks.height !== 139 ||
+			metrics.sidebarLinks.scrollHeight > metrics.sidebarLinks.clientHeight ||
+			metrics.resourceLinks.length !== 3 ||
+			metrics.resourceLinks.some((link) => link.width !== 223 || link.height !== 44) ||
+			metrics.resourceLinks.some((link) => link.labelX !== 48 || link.labelHeight !== 28) ||
+			metrics.resourceLinks.some((link) => link.titleHeight !== 15 || link.subtitleHeight !== 13) ||
+			resourceLinkTexts.some((text, index) => text !== expectedResourceLinkTexts[index]) ||
+			resourceLinkIconSizes.join(",") !== "24px/24px,12px/12px,12px/12px" ||
+			resourceLinkYs.some((y, index) => y !== expectedResourceLinkYs[index]) ||
+		metrics.resourceLinks.some((link) => /^[RPAD]\s/.test(link.text))
+	) {
+		throw new Error(`Unexpected sidebar footer metrics ${JSON.stringify(metrics.resourceLinks)}`);
+	}
+	const searchInsetX = metrics.search.x - metrics.sidebar.x;
+	const searchInsetY = metrics.search.y - metrics.sidebar.y;
+	if (searchInsetX !== 12 || searchInsetY !== 72 || metrics.search.width !== 199 || metrics.search.height !== 40) {
+		throw new Error(`Unexpected search metrics ${JSON.stringify(metrics.search)}`);
+	}
+	if (metrics.searchMark.x !== 24 || metrics.searchMark.y !== 84 || metrics.searchMark.width !== 16 || metrics.searchMark.height !== 16) {
+		throw new Error(`Unexpected search icon metrics ${JSON.stringify(metrics.searchMark)}`);
+	}
+	if (metrics.sectionRail.x !== 12 || metrics.sectionRail.width !== 199) {
+		throw new Error(`Unexpected sidebar section rail metrics ${JSON.stringify(metrics.sectionRail)}`);
+	}
+	if (!metrics.navStack.boxShadow.includes("0px 1px 0px")) {
+		throw new Error(`Sidebar nav should paint over the footer boundary seam ${JSON.stringify(metrics.navStack)}`);
+	}
+	if (metrics.navStack.paddingBottom !== "58px" || metrics.navStack.maskImage === "none") {
+		throw new Error(`Sidebar nav must keep a bottom fade buffer above the footer ${JSON.stringify(metrics.navStack)}`);
+	}
+	if (metrics.navStack.y + metrics.navStack.height > metrics.sidebarLinks.y + 1) {
+		throw new Error(`Sidebar nav scroll region must end before the fixed footer ${JSON.stringify(metrics.navStack)}/${JSON.stringify(metrics.sidebarLinks)}`);
+	}
+	if (metrics.sidebarLinks.zIndex !== "1" || metrics.sidebarLinks.background !== "rgb(5, 5, 5)") {
+		throw new Error(`Sidebar footer must stay opaque above the thread rail ${JSON.stringify(metrics.sidebarLinks)}`);
+	}
+	if (
+		metrics.threadEmpty.x !== 12 ||
+		metrics.threadEmpty.width !== 199 ||
+		metrics.threadEmpty.height !== 120 ||
+		metrics.threadEmpty.borderWidth !== "0px" ||
+		!metrics.threadEmpty.text.includes("Start chatting to see your threads here!")
+	) {
+		throw new Error(`Unexpected sidebar empty thread rail metrics ${JSON.stringify(metrics.threadEmpty)}`);
+	}
+	if (
+		metrics.threadEmptyTitle.x !== 36 ||
+		metrics.threadEmptyTitle.y - metrics.threadEmpty.y !== 31 ||
+		metrics.threadEmptyTitle.height !== 20
+	) {
+		throw new Error(`Unexpected sidebar empty thread title metrics ${JSON.stringify(metrics.threadEmptyTitle)}`);
+	}
+	if (
+		!isWithin(metrics.emptyMark.x, 798, 1) ||
+		!isWithin(metrics.emptyMark.y, 341, 2) ||
+		metrics.emptyMark.width !== 68 ||
+		metrics.emptyMark.height !== 68
+	) {
+		throw new Error(`Unexpected empty mark metrics ${JSON.stringify(metrics.emptyMark)}`);
+	}
+	if (
+		!isWithin(metrics.emptyTitle.x, 448, 1) ||
+		!isWithin(metrics.emptyTitle.y, 433, 2) ||
+		metrics.emptyTitle.width !== 768 ||
+		metrics.emptyTitle.height !== 40 ||
+		metrics.emptyTitle.text !== "What can I help with?"
+	) {
+		throw new Error(`Unexpected empty title metrics ${JSON.stringify(metrics.emptyTitle)}`);
+	}
+	if (
+		!isWithin(metrics.composerPreviewShell.x, 448, 1) ||
+		!isWithin(metrics.composerPreviewShell.y, 505, 6) ||
+		metrics.composerPreviewShell.width !== 768 ||
+		metrics.composerPreviewShell.height !== 120
+	) {
+		throw new Error(`Unexpected composer preview shell metrics ${JSON.stringify(metrics.composerPreviewShell)}`);
+	}
+	if (
+		!isWithin(metrics.composerPreview.x, 448, 1) ||
+		!isWithin(metrics.composerPreview.y, 505, 6) ||
+		metrics.composerPreview.width !== 768 ||
+		metrics.composerPreview.height !== 76 ||
+		metrics.composerPreview.borderWidth !== "2px" ||
+		metrics.composerPreview.background !== "rgb(6, 6, 6)" ||
+		metrics.composerPreview.radius !== "16px" ||
+		metrics.composerPreview.boxShadow.includes("54px")
+	) {
+		throw new Error(`Unexpected composer preview metrics ${JSON.stringify(metrics.composerPreview)}`);
+	}
+	if (
+		metrics.composerPreviewActions.length !== 2 ||
+		metrics.composerPreviewActions.some((action) => action.width !== 40 || action.height !== 40 || action.text !== "") ||
+		metrics.composerPreviewActions[0]?.x !== 466 ||
+		metrics.composerPreviewActions[0]?.y !== 525 ||
+		metrics.composerPreviewActions[1]?.x !== 1158 ||
+		metrics.composerPreviewActions[1]?.y !== 525 ||
+		metrics.composerPreviewActions.some((action) => action.borderWidth !== "0px" || action.radius !== "999px") ||
+		metrics.composerPreviewActions.some((action) => !action.background.includes("/ 0.13)")) ||
+		metrics.composerPreviewActions[0]?.beforeWidth !== "14px" ||
+		metrics.composerPreviewActions[1]?.beforeWidth !== "16px"
+	) {
+		throw new Error(`Unexpected empty composer action metrics ${JSON.stringify(metrics.composerPreviewActions)}`);
+	}
+	if (
+		metrics.composerPreviewPlaceholder.x !== 514 ||
+		metrics.composerPreviewPlaceholder.y !== 519 ||
+		metrics.composerPreviewPlaceholder.width !== 636 ||
+		metrics.composerPreviewPlaceholder.height !== 48 ||
+		metrics.composerPreviewPlaceholder.text !== ""
+	) {
+		throw new Error(`Expected empty composer preview placeholder to stay blank like Chat LangChain, got ${JSON.stringify(metrics.composerPreviewPlaceholder)}`);
+	}
+	if (
+		!isWithin(metrics.composerPreviewFooter.x, 448, 1) ||
+		!isWithin(metrics.composerPreviewFooter.y, 587, 6) ||
+		metrics.composerPreviewFooter.width !== 768 ||
+		metrics.composerPreviewFooter.height !== 36
+	) {
+		throw new Error(`Unexpected empty composer footer metrics ${JSON.stringify(metrics.composerPreviewFooter)}`);
+	}
+	if (
+		metrics.composerPreviewPills.length !== 1 ||
+		metrics.composerPreviewPills[0]?.text !== "gpt-5.3-codex" ||
+		metrics.composerPreviewPills[0]?.x !== 456 ||
+		metrics.composerPreviewPills[0]?.y !== 589 ||
+		metrics.composerPreviewPills[0]?.width !== 168 ||
+		metrics.composerPreviewPills[0]?.height !== 36 ||
+		metrics.composerPreviewPills[0]?.borderWidth !== "0px" ||
+		metrics.composerPreviewPills[0]?.radius !== "6px" ||
+		metrics.composerPreviewPills[0]?.justifyContent !== "flex-start" ||
+		metrics.composerPreviewPills[0]?.paddingLeft !== "8px" ||
+		metrics.composerPreviewPills[0]?.background !== "rgba(0, 0, 0, 0)"
+	) {
+		throw new Error(`Unexpected empty composer footer pill metrics ${JSON.stringify(metrics.composerPreviewPills)}`);
+	}
+}
+
+async function assertMobileSidebarVisualContract(browser, port) {
+	const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+	try {
+		await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: "domcontentloaded" });
+		await page.evaluate(() => {
+			window.localStorage.setItem("pi-agent-web:sidebar-collapsed", "false");
+			window.localStorage.removeItem("pi-agent-web:mobile-sidebar-open");
+		});
+		await page.setViewportSize({ width: 1440, height: 982 });
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await page.locator("pi-agent-web-app").waitFor({ timeout: 5_000 });
+		await page.setViewportSize({ width: 390, height: 844 });
+		await page.waitForFunction(() => {
+			const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+			const sidebar = root?.querySelector(".sidebar");
+			return sidebar ? getComputedStyle(sidebar).display === "none" : false;
+		});
+		const defaultMetrics = await readMobileSidebarMetrics(page);
+		if (defaultMetrics.sidebar.display !== "none" || !defaultMetrics.showToggle) {
+			throw new Error(`Expected mobile default sidebar to stay collapsed like Chat LangChain, got ${JSON.stringify(defaultMetrics)}`);
+		}
+		const emptyMetrics = await readMobileEmptyMetrics(page);
+		if (
+			emptyMetrics.empty.x !== 12 ||
+			emptyMetrics.empty.y !== 282 ||
+			emptyMetrics.empty.width !== 366 ||
+			emptyMetrics.emptyMark.x !== 161 ||
+			emptyMetrics.emptyMark.y !== 282 ||
+			emptyMetrics.emptyMark.width !== 68 ||
+			emptyMetrics.emptyMark.height !== 68 ||
+			emptyMetrics.emptyTitle.x !== 12 ||
+			emptyMetrics.emptyTitle.y !== 374 ||
+			emptyMetrics.emptyTitle.width !== 366 ||
+			emptyMetrics.emptyTitle.height !== 32 ||
+			emptyMetrics.emptyTitle.text !== "What can I help with?" ||
+			emptyMetrics.composerPreviewShell.x !== 12 ||
+			emptyMetrics.composerPreviewShell.y !== 438 ||
+			emptyMetrics.composerPreviewShell.width !== 366 ||
+			emptyMetrics.composerPreviewShell.height !== 148 ||
+				emptyMetrics.composerPreview.x !== 12 ||
+					emptyMetrics.composerPreview.y !== 438 ||
+					emptyMetrics.composerPreview.width !== 366 ||
+					emptyMetrics.composerPreview.height !== 100 ||
+					emptyMetrics.composerPreview.borderWidth !== "2px" ||
+					emptyMetrics.composerPreview.background !== "rgb(6, 6, 6)" ||
+					emptyMetrics.composerPreview.radius !== "16px"
+				) {
+				throw new Error(`Unexpected mobile empty state metrics ${JSON.stringify(emptyMetrics)}`);
+			}
+			if (
+				emptyMetrics.composerPreviewPlaceholder.x !== 78 ||
+				emptyMetrics.composerPreviewPlaceholder.y !== 460 ||
+				emptyMetrics.composerPreviewPlaceholder.width !== 234 ||
+				emptyMetrics.composerPreviewPlaceholder.height !== 48
+				) {
+					throw new Error(`Unexpected mobile empty composer placeholder metrics ${JSON.stringify(emptyMetrics.composerPreviewPlaceholder)}`);
+				}
+				if (
+					emptyMetrics.composerPreviewFooter.x !== 12 ||
+					emptyMetrics.composerPreviewFooter.y !== 546 ||
+					emptyMetrics.composerPreviewFooter.width !== 366 ||
+					emptyMetrics.composerPreviewFooter.height !== 36
+				) {
+					throw new Error(`Unexpected mobile empty composer footer metrics ${JSON.stringify(emptyMetrics.composerPreviewFooter)}`);
+				}
+				if (
+					emptyMetrics.composerPreviewActions.length !== 2 ||
+					emptyMetrics.composerPreviewActions.some((action) => action.width !== 40 || action.height !== 40) ||
+					emptyMetrics.composerPreviewActions[0]?.x !== 30 ||
+					emptyMetrics.composerPreviewActions[0]?.y !== 486 ||
+					emptyMetrics.composerPreviewActions[1]?.x !== 320 ||
+					emptyMetrics.composerPreviewActions[1]?.y !== 486 ||
+					emptyMetrics.composerPreviewActions.some((action) => action.borderWidth !== "0px" || action.radius !== "999px") ||
+					emptyMetrics.composerPreviewActions.some((action) => !action.background.includes("/ 0.13)")) ||
+					emptyMetrics.composerPreviewActions[0]?.beforeWidth !== "14px" ||
+					emptyMetrics.composerPreviewActions[1]?.beforeWidth !== "16px"
+				) {
+				throw new Error(`Unexpected mobile empty composer action metrics ${JSON.stringify(emptyMetrics.composerPreviewActions)}`);
+			}
+			if (
+				emptyMetrics.composerPreviewPills.length !== 1 ||
+				emptyMetrics.composerPreviewPills[0]?.text !== "gpt-5.3-codex" ||
+				emptyMetrics.composerPreviewPills[0]?.x !== 20 ||
+				emptyMetrics.composerPreviewPills[0]?.y !== 546 ||
+				emptyMetrics.composerPreviewPills[0]?.width !== 168 ||
+				emptyMetrics.composerPreviewPills[0]?.height !== 36 ||
+				emptyMetrics.composerPreviewPills[0]?.borderWidth !== "0px" ||
+				emptyMetrics.composerPreviewPills[0]?.radius !== "6px" ||
+				emptyMetrics.composerPreviewPills[0]?.justifyContent !== "flex-start" ||
+				emptyMetrics.composerPreviewPills[0]?.paddingLeft !== "8px" ||
+				emptyMetrics.composerPreviewPills[0]?.background !== "rgba(0, 0, 0, 0)"
+			) {
+				throw new Error(`Unexpected mobile empty composer footer pill metrics ${JSON.stringify(emptyMetrics.composerPreviewPills)}`);
+			}
+		await page.evaluate(() => window.localStorage.setItem("pi-agent-web:mobile-sidebar-open", "true"));
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await page.getByPlaceholder("/path/to/project").waitFor({ timeout: 5_000 });
+		const openMetrics = await readMobileSidebarMetrics(page);
+		if (openMetrics.sidebar.display !== "flex" || openMetrics.sidebar.position !== "fixed") {
+			throw new Error(`Expected mobile sidebar overlay, got ${JSON.stringify(openMetrics.sidebar)}`);
+		}
+		if (!isWithin(openMetrics.sidebar.width, 224, 1) || openMetrics.sidebar.height !== 844) {
+			throw new Error(`Unexpected mobile sidebar size ${JSON.stringify(openMetrics.sidebar)}`);
+		}
+		const hideToggleInsetX = openMetrics.hideToggle.x - openMetrics.sidebar.x;
+		const hideToggleInsetY = openMetrics.hideToggle.y - openMetrics.sidebar.y;
+		if (hideToggleInsetX !== 12 || hideToggleInsetY !== 13 || openMetrics.hideToggle.width !== 36) {
+			throw new Error(`Unexpected mobile hide toggle metrics ${JSON.stringify(openMetrics.hideToggle)}`);
+		}
+		await page.evaluate(() => window.localStorage.setItem("pi-agent-web:mobile-sidebar-open", "false"));
+		await page.reload({ waitUntil: "domcontentloaded" });
+		await page.locator("pi-agent-web-app").waitFor({ timeout: 5_000 });
+		const collapsedMetrics = await readMobileSidebarMetrics(page);
+		if (collapsedMetrics.sidebar.display !== "none") {
+			throw new Error(`Expected collapsed mobile sidebar hidden, got ${JSON.stringify(collapsedMetrics.sidebar)}`);
+		}
+		if (!collapsedMetrics.showToggle) {
+			throw new Error(`Expected mobile show toggle, got ${JSON.stringify(collapsedMetrics)}`);
+		}
+		const showToggleInsetX = collapsedMetrics.showToggle.x - collapsedMetrics.header.x;
+		const showToggleInsetY = collapsedMetrics.showToggle.y - collapsedMetrics.header.y;
+		if (
+			showToggleInsetX !== 16 ||
+			showToggleInsetY !== 16 ||
+			collapsedMetrics.showToggle.width !== 36 ||
+			collapsedMetrics.showToggle.height !== 32 ||
+			collapsedMetrics.showToggle.opacity !== "0"
+		) {
+			throw new Error(`Unexpected mobile show toggle metrics ${JSON.stringify(collapsedMetrics.showToggle)}`);
+		}
+		if (
+			collapsedMetrics.identity.x !== 16 ||
+			collapsedMetrics.identity.y !== 16 ||
+			collapsedMetrics.identity.width !== 200 ||
+			collapsedMetrics.identity.height !== 32 ||
+			collapsedMetrics.identity.text !== "π Pi Agent Web"
+		) {
+			throw new Error(`Unexpected mobile collapsed brand metrics ${JSON.stringify(collapsedMetrics.identity)}`);
+		}
+		if (collapsedMetrics.mobileMainMark.display !== "grid" || collapsedMetrics.mobileMainTitle.display !== "grid") {
+			throw new Error(`Expected mobile collapsed header to show the product brand like Chat LangChain, got ${JSON.stringify(collapsedMetrics)}`);
+		}
+		if (collapsedMetrics.header.width !== 390 || collapsedMetrics.actions.width !== 90 || collapsedMetrics.actions.x !== 284) {
+			throw new Error(`Unexpected mobile collapsed topbar action rail metrics ${JSON.stringify(collapsedMetrics)}`);
+		}
+		if (collapsedMetrics.mobileModelSettings.display !== "none") {
+			throw new Error(`Expected mobile to hide the Models pill like Chat LangChain, got ${JSON.stringify(collapsedMetrics.mobileModelSettings)}`);
+		}
+		if (
+			collapsedMetrics.mobileNewChat.x !== 332 ||
+			collapsedMetrics.mobileNewChat.y !== 15 ||
+			collapsedMetrics.mobileNewChat.width !== 42 ||
+			collapsedMetrics.mobileNewChat.height !== 34
+		) {
+			throw new Error(`Unexpected mobile New Chat icon metrics ${JSON.stringify(collapsedMetrics.mobileNewChat)}`);
+		}
+	} finally {
+		await page.close();
+	}
+}
+
+async function assertDesktopCollapsedShellVisualContract(page) {
+	await page.evaluate(() => window.localStorage.setItem("pi-agent-web:sidebar-collapsed", "true"));
+	await page.reload({ waitUntil: "domcontentloaded" });
+	await page.locator("pi-agent-web-app").waitFor({ timeout: 5_000 });
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const read = (selector) => {
+			const element = root.querySelector(selector);
+			if (!element) throw new Error(`Expected element ${selector}`);
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				ariaExpanded: element.getAttribute("aria-expanded"),
+				ariaLabel: element.getAttribute("aria-label"),
+				display: style.display,
+				height: Math.round(rect.height),
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+			};
+		};
+		return {
+			chat: read(".chat"),
+			chatIdentity: read(".chat-identity.sidebar-hidden"),
+			header: read(".chat > .header"),
+			sidebar: read(".sidebar"),
+			sidebarToggle: read(".sidebar .sidebar-toggle"),
+			threadSearch: getComputedStyle(root.querySelector(".thread-search")).display,
+		};
+	});
+	if (metrics.sidebar.display !== "flex" || metrics.sidebar.width !== 64 || metrics.sidebar.height !== 982) {
+		throw new Error(`Expected desktop collapsed mini sidebar rail, got ${JSON.stringify(metrics.sidebar)}`);
+	}
+	if (metrics.sidebarToggle.x !== 14 || metrics.sidebarToggle.y !== 13 || metrics.sidebarToggle.width !== 36) {
+		throw new Error(`Unexpected desktop collapsed sidebar toggle metrics ${JSON.stringify(metrics.sidebarToggle)}`);
+	}
+	if (metrics.sidebarToggle.ariaLabel !== "Show sidebar" || metrics.sidebarToggle.ariaExpanded !== "false") {
+		throw new Error(`Expected collapsed desktop sidebar toggle to expose show semantics, got ${JSON.stringify(metrics.sidebarToggle)}`);
+	}
+	if (metrics.chat.x !== 64 || metrics.chat.width !== 1376 || metrics.header.height !== 64) {
+		throw new Error(`Unexpected desktop collapsed chat metrics ${JSON.stringify(metrics.chat)}/${JSON.stringify(metrics.header)}`);
+	}
+	if (metrics.chatIdentity.display !== "none" || metrics.threadSearch !== "none") {
+		throw new Error(`Expected collapsed desktop shell to hide expanded sidebar/main identity, got ${JSON.stringify(metrics)}`);
+	}
+	await page.evaluate(() => window.localStorage.setItem("pi-agent-web:sidebar-collapsed", "false"));
+	await page.reload({ waitUntil: "domcontentloaded" });
+	await page.getByPlaceholder("/path/to/project").waitFor({ timeout: 5_000 });
+}
+
+async function assertActiveChatVisualContract(page) {
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const sessionHost = root.querySelector("pi-agent-session-host");
+		if (!sessionHost) throw new Error("Expected pi-agent-session-host");
+			const readElement = (element, description) => {
+				if (!element) throw new Error(`Expected session host element ${description}`);
+				const rect = element.getBoundingClientRect();
+				const style = getComputedStyle(element);
+				return {
+					background: style.backgroundColor,
+					boxShadow: style.boxShadow,
+					borderWidth: style.borderWidth,
+					bottom: style.bottom,
+					display: style.display,
+					height: Math.round(rect.height),
+					left: style.left,
+					position: style.position,
+					radius: style.borderRadius,
+					right: style.right,
+					width: Math.round(rect.width),
+					x: Math.round(rect.x),
+					y: Math.round(rect.y),
+				};
+			};
+			const readSessionHost = (selector) => readElement(sessionHost.querySelector(selector), selector);
+			const sendButtons = [...sessionHost.querySelectorAll('message-editor button[class~="w-8"]')];
+			const textarea = sessionHost.querySelector("message-editor textarea");
+			if (!textarea) throw new Error("Expected active composer textarea");
+			const textareaStyle = getComputedStyle(textarea);
+			const assistantUsageRows = [
+				...sessionHost.querySelectorAll("assistant-message > div > .px-4.mt-2.text-xs.text-muted-foreground"),
+			].map((element) => getComputedStyle(element).display);
+			return {
+				agentHost: readSessionHost(".agent-host"),
+				assistantUsageRows,
+				composerShell: readSessionHost('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"]'),
+				editor: readSessionHost("message-editor"),
+				editorCard: readSessionHost("message-editor > .bg-card"),
+				editorText: sessionHost.querySelector("message-editor")?.textContent?.trim().replace(/\s+/g, " ") || "",
+				firstMessageContent: readSessionHost('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"] > *:first-child'),
+				messageShell: readSessionHost('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"]'),
+				modelButton: readSessionHost('message-editor button[class~="h-8"][class~="text-xs"]'),
+				sendButton: readElement(sendButtons.at(-1), 'message-editor last button[class~="w-8"]'),
+				textareaPaddingLeft: textareaStyle.paddingLeft,
+				textareaPaddingRight: textareaStyle.paddingRight,
+				toolbar: readSessionHost("message-editor > .bg-card > .px-2.pb-2.flex.items-center.justify-between"),
+				usage: readSessionHost('pi-chat-panel [class~="text-xs"][class~="text-muted-foreground"][class~="h-5"]'),
+			};
+	});
+	if (metrics.messageShell.width !== 768 || metrics.messageShell.x !== 448) {
+		throw new Error(`Expected centered 768px active message shell, got ${JSON.stringify(metrics.messageShell)}`);
+	}
+	if (metrics.agentHost.background !== "rgb(3, 3, 3)") {
+		throw new Error(`Expected active chat host to keep the Chat LangChain flat dark plane, got ${JSON.stringify(metrics.agentHost)}`);
+	}
+	if (metrics.firstMessageContent.x !== metrics.messageShell.x || metrics.firstMessageContent.width !== 768) {
+		throw new Error(`Expected active message content to align with the 768px shell, got ${JSON.stringify(metrics.firstMessageContent)}/${JSON.stringify(metrics.messageShell)}`);
+	}
+	if (metrics.composerShell.width !== 768 || metrics.composerShell.height !== 120) {
+		throw new Error(`Expected active composer shell to keep the Chat LangChain input plus footer group, got ${JSON.stringify(metrics.composerShell)}`);
+	}
+	if (metrics.editor.height !== 120 || metrics.editorCard.height !== 76 || metrics.editorCard.width !== 768) {
+		throw new Error(`Expected active message editor to expose a 76px input row plus footer controls, got ${JSON.stringify(metrics.editor)}/${JSON.stringify(metrics.editorCard)}`);
+	}
+	if (metrics.editorCard.borderWidth !== "1px") {
+		throw new Error(`Expected lightweight 1px active composer border, got ${JSON.stringify(metrics.editorCard)}`);
+	}
+	if (metrics.editorCard.boxShadow.includes("54px")) {
+		throw new Error(`Expected restrained active composer shadow, got ${JSON.stringify(metrics.editorCard)}`);
+	}
+	if (metrics.editorCard.x !== metrics.composerShell.x) {
+		throw new Error(`Expected visible composer card to align with wrapper, got ${JSON.stringify(metrics.editorCard)}/${JSON.stringify(metrics.composerShell)}`);
+	}
+	if (
+		metrics.modelButton.height !== 36 ||
+		metrics.modelButton.borderWidth !== "0px" ||
+		metrics.modelButton.radius !== "6px"
+	) {
+		throw new Error(`Expected Chat LangChain-style transparent 36px model composer control, got ${JSON.stringify(metrics.modelButton)}`);
+	}
+	if (metrics.editorText.includes("Off")) {
+		throw new Error(`Expected active composer to hide the thinking selector like Chat LangChain, got ${JSON.stringify(metrics.editorText)}`);
+	}
+	if (metrics.sendButton.width !== 40 || metrics.sendButton.height !== 40 || metrics.sendButton.radius !== "999px") {
+		throw new Error(`Expected circular 40px send affordance, got ${JSON.stringify(metrics.sendButton)}`);
+	}
+	if (metrics.modelButton.x !== metrics.toolbar.x || metrics.sendButton.x + metrics.sendButton.width !== metrics.toolbar.x + metrics.toolbar.width) {
+		throw new Error(`Expected active composer controls to split model left and send right, got ${JSON.stringify(metrics.modelButton)}/${JSON.stringify(metrics.sendButton)}/${JSON.stringify(metrics.toolbar)}`);
+	}
+	if (metrics.modelButton.y <= metrics.editorCard.y + metrics.editorCard.height || metrics.sendButton.y <= metrics.editorCard.y + metrics.editorCard.height) {
+		throw new Error(`Expected active composer controls to sit below the input border, got ${JSON.stringify(metrics.modelButton)}/${JSON.stringify(metrics.sendButton)}/${JSON.stringify(metrics.editorCard)}`);
+	}
+	if (metrics.textareaPaddingLeft !== "58px" || metrics.textareaPaddingRight !== "58px") {
+		throw new Error(`Expected active composer textarea to keep balanced Chat LangChain padding, got ${metrics.textareaPaddingLeft}/${metrics.textareaPaddingRight}`);
+	}
+	if (metrics.toolbar.left !== "16px" || metrics.toolbar.right !== "16px" || metrics.toolbar.bottom !== "-46px") {
+		throw new Error(`Expected composer controls to keep the Chat LangChain inset, got ${JSON.stringify(metrics.toolbar)}`);
+	}
+	if (metrics.usage.display !== "none") {
+		throw new Error(`Expected main chat to hide usage telemetry like Chat LangChain, got ${JSON.stringify(metrics.usage)}`);
+	}
+	if (metrics.assistantUsageRows.length === 0 || metrics.assistantUsageRows.some((display) => display !== "none")) {
+		throw new Error(`Expected assistant message usage rows to stay hidden from the main chat, got ${JSON.stringify(metrics.assistantUsageRows)}`);
+	}
+}
+
+async function assertMobileActiveChatVisualContract(page) {
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.waitForFunction(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		const sessionHost = root?.querySelector("pi-agent-session-host");
+		const composerShell = sessionHost?.querySelector('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"]');
+		if (!composerShell) return false;
+		const rect = composerShell.getBoundingClientRect();
+		return Math.round(rect.x) === 12 && Math.round(rect.width) === 366;
+	});
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const sessionHost = root.querySelector("pi-agent-session-host");
+		if (!sessionHost) throw new Error("Expected pi-agent-session-host");
+		const readElement = (element, description) => {
+			if (!element) throw new Error(`Expected mobile active chat element ${description}`);
+			const rect = element.getBoundingClientRect();
+			return {
+				height: Math.round(rect.height),
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+			};
+		};
+		const read = (selector) => readElement(sessionHost.querySelector(selector), selector);
+		const sendButtons = [...sessionHost.querySelectorAll('message-editor button[class~="w-8"]')];
+		return {
+			composerShell: read('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"]'),
+			editorCard: read("message-editor > .bg-card"),
+			messageShell: read('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"]'),
+			modelButton: read('message-editor button[class~="h-8"][class~="text-xs"]'),
+			sendButton: readElement(sendButtons.at(-1), 'message-editor last button[class~="w-8"]'),
+		};
+	});
+	if (metrics.composerShell.x !== 12 || metrics.composerShell.width !== 366 || metrics.composerShell.height !== 120) {
+		throw new Error(`Expected mobile active composer shell to keep the Chat LangChain 366px rail, got ${JSON.stringify(metrics.composerShell)}`);
+	}
+	if (metrics.editorCard.x !== 12 || metrics.editorCard.width !== 366 || metrics.editorCard.height !== 76) {
+		throw new Error(`Expected mobile active editor card to align with the Chat LangChain rail, got ${JSON.stringify(metrics.editorCard)}`);
+	}
+	if (metrics.messageShell.x !== 12 || metrics.messageShell.width !== 366) {
+		throw new Error(`Expected mobile active message shell to align with the Chat LangChain rail, got ${JSON.stringify(metrics.messageShell)}`);
+	}
+	if (metrics.modelButton.x !== 28 || metrics.modelButton.height !== 36 || metrics.sendButton.x !== 322 || metrics.sendButton.width !== 40) {
+		throw new Error(`Expected mobile active composer controls to mirror Chat LangChain footer positions, got ${JSON.stringify(metrics.modelButton)}/${JSON.stringify(metrics.sendButton)}`);
+	}
+	await page.evaluate(() => window.localStorage.setItem("pi-agent-web:sidebar-collapsed", "false"));
+	await page.setViewportSize({ width: 1440, height: 982 });
+	await page.waitForFunction(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		const sidebar = root?.querySelector(".sidebar");
+		if (!sidebar) return false;
+		return Math.round(sidebar.getBoundingClientRect().width) === 224;
+	});
+}
+
+async function assertThreadRailDensity(page) {
+	const threadRows = await page.locator(".sidebar .thread-item").evaluateAll((rows) =>
+		rows.map((row) => ({
+			actionPointerEvents: row.querySelector(".thread-action")
+				? getComputedStyle(row.querySelector(".thread-action")).pointerEvents
+				: "",
+			actionAriaHidden: row.querySelector(".thread-action")?.getAttribute("aria-hidden") || "",
+			actionTagName: row.querySelector(".thread-action")?.tagName.toLowerCase() || "",
+			actionText: row.querySelector(".thread-action")?.textContent?.trim() || "",
+			chips: [...row.querySelectorAll(".chip")].map((chip) => chip.textContent?.trim() || ""),
+			dotCount: row.querySelectorAll(".thread-action-dots span").length,
+			height: Math.round(row.getBoundingClientRect().height),
+			titleX: Math.round(row.querySelector("strong")?.getBoundingClientRect().x || 0),
+			text: row.textContent?.trim().replace(/\s+/g, " ") || "",
+			width: Math.round(row.getBoundingClientRect().width),
+			y: Math.round(row.getBoundingClientRect().y),
+		})),
+	);
+	if (threadRows.length === 0) throw new Error("Expected at least one thread row in the sidebar");
+	const rowsWithIdleChip = threadRows.filter((row) => row.chips.includes("idle"));
+	if (rowsWithIdleChip.length > 0) {
+		throw new Error(`Thread rail exposed idle status chips: ${JSON.stringify(rowsWithIdleChip)}`);
+	}
+	const rowsWithTextEllipsisAction = threadRows.filter((row) => row.actionText.includes("...") || row.dotCount !== 3);
+	if (rowsWithTextEllipsisAction.length > 0) {
+		throw new Error(`Thread rail action controls must render as CSS dots, got ${JSON.stringify(rowsWithTextEllipsisAction)}`);
+	}
+	const rowsWithInvisiblePointerTargets = threadRows.filter((row) => row.actionPointerEvents !== "none");
+	if (rowsWithInvisiblePointerTargets.length > 0) {
+		throw new Error(`Thread rail hidden actions must not create invisible pointer targets: ${JSON.stringify(rowsWithInvisiblePointerTargets)}`);
+	}
+	const rowsWithAccessibleHiddenActions = threadRows.filter((row) => row.actionAriaHidden !== "true" || row.actionTagName === "button");
+	if (rowsWithAccessibleHiddenActions.length > 0) {
+		throw new Error(`Thread rail hidden actions must stay out of the initial accessibility tree: ${JSON.stringify(rowsWithAccessibleHiddenActions)}`);
+	}
+	const looseRows = threadRows.filter((row) => row.height > 48 || row.width !== 199);
+	if (looseRows.length > 0) {
+		throw new Error(`Thread rail rows drifted away from compact Chat LangChain density: ${JSON.stringify(looseRows)}`);
+	}
+	const insetRows = threadRows.filter((row) => row.titleX > 16);
+	if (insetRows.length > 0) {
+		throw new Error(`Thread rail title text is too inset for Chat LangChain density: ${JSON.stringify(insetRows)}`);
+	}
+	const verticalGaps = threadRows.slice(1, 5).map((row, index) => row.y - threadRows[index].y - threadRows[index].height);
+	const oversizedGaps = verticalGaps.filter((gap) => gap > 4);
+	if (oversizedGaps.length > 0) {
+		throw new Error(`Thread rail row gaps are too loose for Chat LangChain density: ${JSON.stringify(verticalGaps)}`);
+	}
+}
+
+async function assertWorkbenchAvoidsChatInput(page) {
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const sessionHost = root.querySelector("pi-agent-session-host");
+		if (!sessionHost) throw new Error("Expected pi-agent-session-host");
+		const read = (element) => {
+			if (!element) throw new Error("Expected element for workbench avoidance metrics");
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				background: style.backgroundColor,
+				right: Math.round(rect.right),
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+			};
+		};
+		return {
+			composer: read(sessionHost.querySelector('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="px-2"]')),
+			messageShell: read(sessionHost.querySelector('pi-chat-panel [class~="max-w-3xl"][class~="mx-auto"][class~="p-4"]')),
+			workbench: read(root.querySelector(".workbench")),
+		};
+	});
+	if (metrics.workbench.x - metrics.composer.right < 12 || metrics.workbench.x - metrics.messageShell.right < 12) {
+		throw new Error(`Workbench overlaps the chat surface: ${JSON.stringify(metrics)}`);
+	}
+	if (metrics.workbench.background !== "rgb(5, 5, 5)") {
+		throw new Error(`Workbench drawer must use the Chat LangChain panel plane, got ${JSON.stringify(metrics.workbench)}`);
+	}
+}
+
+async function assertExtensionDialogVisualContract(page) {
+	const metrics = await page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const read = (selector) => {
+			const element = root.querySelector(selector);
+			if (!element) throw new Error(`Expected ${selector}`);
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				background: style.backgroundColor,
+				borderRadius: style.borderRadius,
+				display: style.display,
+				fontSize: style.fontSize,
+				gridTemplateColumns: style.gridTemplateColumns,
+				height: Math.round(rect.height),
+				padding: style.padding,
+				width: Math.round(rect.width),
+			};
+		};
+		return {
+			actions: read(".modal-actions"),
+			backdrop: read(".modal-backdrop"),
+			modal: read(".modal"),
+			title: read(".modal h2"),
+		};
+	});
+	if (metrics.modal.width !== 420 || metrics.modal.borderRadius !== "16px" || metrics.modal.background !== "rgb(5, 5, 5)") {
+		throw new Error(`Extension dialog drifted away from the Chat LangChain modal shell: ${JSON.stringify(metrics.modal)}`);
+	}
+	if (metrics.title.fontSize !== "20px") {
+		throw new Error(`Extension dialog title should keep the Chat LangChain modal hierarchy, got ${JSON.stringify(metrics.title)}`);
+	}
+	if (metrics.actions.display !== "grid" || metrics.actions.gridTemplateColumns !== "172px 172px") {
+		throw new Error(`Extension dialog actions should use balanced modal buttons, got ${JSON.stringify(metrics.actions)}`);
+	}
+	if (metrics.backdrop.display !== "grid") {
+		throw new Error(`Extension dialog backdrop should keep the centered modal layout, got ${JSON.stringify(metrics.backdrop)}`);
+	}
+}
+
+async function readMobileSidebarMetrics(page) {
+	return page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const read = (selector) => {
+			const element = root.querySelector(selector);
+			if (!element) return undefined;
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				display: style.display,
+				height: Math.round(rect.height),
+				opacity: style.opacity,
+				position: style.position,
+				text: element.textContent?.trim().replace(/\s+/g, " ") || "",
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+			};
+		};
+		return {
+			actions: read(".chat-actions"),
+			identity: read(".chat-identity.sidebar-hidden"),
+			header: read(".chat > .header"),
+			hideToggle: read(".sidebar .sidebar-toggle"),
+			mobileMainMark: read(".chat-identity.sidebar-hidden .main-mark"),
+			mobileMainTitle: read(".chat-identity.sidebar-hidden .main-chat-title"),
+			mobileModelSettings: read(".chat-actions .model-settings"),
+			mobileNewChat: read(".chat-actions .new-chat"),
+			showToggle: read(".chat > .header .sidebar-toggle"),
+			sidebar: read(".sidebar"),
+		};
+	});
+}
+
+async function readMobileEmptyMetrics(page) {
+	return page.evaluate(() => {
+		const root = document.querySelector("pi-agent-web-app")?.shadowRoot;
+		if (!root) throw new Error("Expected pi-agent-web-app shadow root");
+		const sessionHost = root.querySelector("pi-agent-session-host");
+		if (!sessionHost) throw new Error("Expected pi-agent-session-host");
+		const read = (selector) => {
+			const element = sessionHost.querySelector(selector);
+			if (!element) throw new Error(`Expected mobile empty element ${selector}`);
+			const rect = element.getBoundingClientRect();
+			const style = getComputedStyle(element);
+			return {
+				background: style.backgroundColor,
+				borderWidth: style.borderWidth,
+				height: Math.round(rect.height),
+				radius: style.borderRadius,
+				text: element.textContent?.trim() || "",
+				width: Math.round(rect.width),
+				x: Math.round(rect.x),
+				y: Math.round(rect.y),
+			};
+		};
+		const readActions = () =>
+			[...sessionHost.querySelectorAll(".composer-preview button")].map((element) => {
+				const before = getComputedStyle(element, "::before");
+				const style = getComputedStyle(element);
+				const rect = element.getBoundingClientRect();
+				return {
+					background: style.backgroundColor,
+					borderWidth: style.borderWidth,
+					beforeWidth: before.width,
+					height: Math.round(rect.height),
+					radius: style.borderRadius,
+					width: Math.round(rect.width),
+					x: Math.round(rect.x),
+					y: Math.round(rect.y),
+				};
+			});
+		const readPills = () =>
+			[...sessionHost.querySelectorAll(".composer-preview-footer span")].map((element) => {
+				const style = getComputedStyle(element);
+				const rect = element.getBoundingClientRect();
+				return {
+					background: style.backgroundColor,
+					borderWidth: style.borderWidth,
+					height: Math.round(rect.height),
+					justifyContent: style.justifyContent,
+					paddingLeft: style.paddingLeft,
+					radius: style.borderRadius,
+					text: element.textContent?.trim() || "",
+					width: Math.round(rect.width),
+					x: Math.round(rect.x),
+					y: Math.round(rect.y),
+				};
+			});
+			return {
+				composerPreview: read(".composer-preview"),
+				composerPreviewActions: readActions(),
+				composerPreviewFooter: read(".composer-preview-footer"),
+				composerPreviewPlaceholder: read(".composer-placeholder"),
+				composerPreviewPills: readPills(),
+			composerPreviewShell: read(".composer-preview-shell"),
+			empty: read(".empty"),
+			emptyMark: read(".empty-mark"),
+			emptyTitle: read(".empty h2"),
+		};
+	});
+}
+
+function isWithin(value, expected, tolerance) {
+	return Math.abs(value - expected) <= tolerance;
 }
 
 function sendJson(response, status, body) {

@@ -11,8 +11,8 @@ describe("session host empty state", () => {
 
 	it("shows an empty state when no session is selected", () => {
 		expect(getSessionHostEmptyState({ selectedSessionTitle: "", isSessionHydrating: false })).toEqual({
-			title: "Create or select a session",
-			description: "Use the left rail to add a project and start a Pi Agent session.",
+			title: "What can I help with?",
+			description: "Start a Pi Agent session in the selected workspace.",
 		});
 	});
 });

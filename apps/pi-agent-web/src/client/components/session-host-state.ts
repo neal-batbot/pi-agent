@@ -14,7 +14,7 @@ export function getSessionHostEmptyState(options: {
 		};
 	}
 	return {
-		title: "Create or select a session",
-		description: "Use the left rail to add a project and start a Pi Agent session.",
+		title: "What can I help with?",
+		description: "Start a Pi Agent session in the selected workspace.",
 	};
 }
