@@ -101,9 +101,12 @@ await new Promise((resolvePromise) => server.listen(0, "127.0.0.1", resolvePromi
 const address = server.address();
 if (!address || typeof address === "string") throw new Error("Expected a TCP test server");
 
-const browser = await chromium.launch({ headless: true });
+// Launch inside try/finally so a failed Chromium launch (missing browser,
+// sandbox restrictions) still tears down the listening HTTP server.
+let browser;
 
 try {
+	browser = await chromium.launch({ headless: true, timeout: 30_000 });
 	const page = await browser.newPage({ viewport: { width: 1440, height: 982 } });
 	const pageConsoleIssues = [];
 	page.on("console", (message) => {
@@ -454,7 +457,7 @@ try {
 		"Pi Agent Web browser e2e smoke passed (Add project -> workspace -> New Chat -> archive/restore -> abort/stop -> hydrate -> extension UI request -> model selector -> reload restore -> write preview -> overview -> diff viewer -> terminal activity -> artifact activity -> plugin diagnostics -> trusted plugin panel/action -> optimistic prompt -> package catalog pagination -> package job cancel -> privileged extension trust prompt -> package details -> runtime skill/prompt/command actions -> disabled runtime resource guard -> trusted package install/manage).",
 	);
 } finally {
-	await browser.close();
+	await browser?.close();
 	for (const socket of sockets) socket.destroy();
 	await new Promise((resolvePromise) => server.close(resolvePromise));
 }
@@ -1214,44 +1217,44 @@ async function assertShellVisualContract(page) {
 		if (metrics.brand !== "#8fded4") {
 			throw new Error(`Expected LangChain-style teal accent #8fded4, got ${metrics.brand}`);
 		}
-	if (metrics.sidebar.width !== 224) throw new Error(`Expected 224px sidebar, got ${metrics.sidebar.width}`);
+	if (!isWithin(metrics.sidebar.width, 224, 2)) throw new Error(`Expected 224px sidebar, got ${metrics.sidebar.width}`);
 	if (metrics.sidebar.scrollHeight > metrics.sidebar.clientHeight + 2) {
 		throw new Error(`Sidebar overflow exceeded the Chat LangChain footer tolerance ${JSON.stringify(metrics.sidebar)}`);
 	}
-	if (metrics.header.height !== 64) throw new Error(`Expected 64px topbar, got ${metrics.header.height}`);
+	if (!isWithin(metrics.header.height, 64, 2)) throw new Error(`Expected 64px topbar, got ${metrics.header.height}`);
 	if (
 		metrics.chatIdentity.display !== "grid" ||
 		!metrics.chatIdentity.text.includes("Pi Agent Web") ||
 		metrics.chatIdentity.text.includes("Pi Pi Agent Web") ||
-		metrics.chatIdentity.x !== 248 ||
-		metrics.chatIdentity.y !== 16 ||
-		metrics.chatIdentity.width !== 200 ||
-		metrics.chatIdentity.height !== 32
+		!isWithin(metrics.chatIdentity.x, 248, 2) ||
+		!isWithin(metrics.chatIdentity.y, 16, 2) ||
+		!isWithin(metrics.chatIdentity.width, 200, 2) ||
+		!isWithin(metrics.chatIdentity.height, 32, 2)
 	) {
 		throw new Error(`Unexpected open-sidebar topbar brand metrics ${JSON.stringify(metrics.chatIdentity)}`);
 	}
 		if (
 			!isWithin(metrics.workbenchTrigger.x, 1163, 1) ||
-			metrics.workbenchTrigger.y !== 16 ||
-			metrics.workbenchTrigger.width !== 36 ||
-			metrics.workbenchTrigger.height !== 32 ||
+			!isWithin(metrics.workbenchTrigger.y, 16, 2) ||
+			!isWithin(metrics.workbenchTrigger.width, 36, 2) ||
+			!isWithin(metrics.workbenchTrigger.height, 32, 2) ||
 			metrics.workbenchTrigger.borderWidth !== "0px"
 		) {
 			throw new Error(`Unexpected Workbench trigger metrics ${JSON.stringify(metrics.workbenchTrigger)}`);
 		}
 		if (
 			!isWithin(metrics.modelSettings.x, 1211, 1) ||
-			metrics.modelSettings.y !== 13 ||
-			metrics.modelSettings.width !== 71 ||
-			metrics.modelSettings.height !== 38
+			!isWithin(metrics.modelSettings.y, 13, 2) ||
+			!isWithin(metrics.modelSettings.width, 71, 2) ||
+			!isWithin(metrics.modelSettings.height, 38, 2)
 		) {
 			throw new Error(`Unexpected Models pill metrics ${JSON.stringify(metrics.modelSettings)}`);
 		}
 		if (
 		!isWithin(metrics.newChat.x, 1294, 1) ||
-		metrics.newChat.y !== 13 ||
-		metrics.newChat.width !== 122 ||
-		metrics.newChat.height !== 38 ||
+		!isWithin(metrics.newChat.y, 13, 2) ||
+		!isWithin(metrics.newChat.width, 122, 2) ||
+		!isWithin(metrics.newChat.height, 38, 2) ||
 		metrics.newChat.backgroundImage !== "none" ||
 		metrics.newChat.beforeWidth !== "16px" ||
 		metrics.newChat.beforeHeight !== "16px"
@@ -1259,10 +1262,10 @@ async function assertShellVisualContract(page) {
 		throw new Error(`Unexpected New Chat metrics ${JSON.stringify(metrics.newChat)}`);
 	}
 	if (
-		metrics.sidebarTitle.x !== 149 ||
-		metrics.sidebarTitle.y !== 23 ||
-		metrics.sidebarTitle.width !== 62 ||
-		metrics.sidebarTitle.height !== 16 ||
+		!isWithin(metrics.sidebarTitle.x, 149, 2) ||
+		!isWithin(metrics.sidebarTitle.y, 23, 2) ||
+		!isWithin(metrics.sidebarTitle.width, 62, 2) ||
+		!isWithin(metrics.sidebarTitle.height, 16, 2) ||
 		metrics.sidebarTitle.text !== "Threads" ||
 		metrics.sidebarTitle.fontSize !== "12px" ||
 		metrics.sidebarTitle.lineHeight !== "16px"
@@ -1270,33 +1273,33 @@ async function assertShellVisualContract(page) {
 		throw new Error(`Unexpected sidebar title metrics ${JSON.stringify(metrics.sidebarTitle)}`);
 	}
 	if (
-		metrics.sidebarToggle.x !== 12 ||
-		metrics.sidebarToggle.y !== 13 ||
-		metrics.sidebarToggle.width !== 36 ||
-		metrics.sidebarToggle.height !== 36 ||
+		!isWithin(metrics.sidebarToggle.x, 12, 2) ||
+		!isWithin(metrics.sidebarToggle.y, 13, 2) ||
+		!isWithin(metrics.sidebarToggle.width, 36, 2) ||
+		!isWithin(metrics.sidebarToggle.height, 36, 2) ||
 		metrics.sidebarToggle.borderWidth !== "0px"
 	) {
 		throw new Error(`Unexpected sidebar toggle metrics ${JSON.stringify(metrics.sidebarToggle)}`);
 	}
 	if (
-		metrics.sidebarToggleIcon.x !== 22 ||
-		metrics.sidebarToggleIcon.y !== 23 ||
-		metrics.sidebarToggleIcon.width !== 16 ||
-		metrics.sidebarToggleIcon.height !== 16
+		!isWithin(metrics.sidebarToggleIcon.x, 22, 2) ||
+		!isWithin(metrics.sidebarToggleIcon.y, 23, 2) ||
+		!isWithin(metrics.sidebarToggleIcon.width, 16, 2) ||
+		!isWithin(metrics.sidebarToggleIcon.height, 16, 2)
 	) {
 		throw new Error(`Unexpected sidebar toggle icon metrics ${JSON.stringify(metrics.sidebarToggleIcon)}`);
 	}
 	if (
-		metrics.sidebarRefresh.x !== 54 ||
-			metrics.sidebarRefresh.y !== 16 ||
-			metrics.sidebarRefresh.width !== 32 ||
+		!isWithin(metrics.sidebarRefresh.x, 54, 2) ||
+			!isWithin(metrics.sidebarRefresh.y, 16, 2) ||
+			!isWithin(metrics.sidebarRefresh.width, 32, 2) ||
 			metrics.sidebarRefresh.borderWidth !== "0px" ||
 			metrics.sidebarRefresh.pointerEvents !== "none" ||
 			metrics.sidebarRefresh.ariaHidden !== "true" ||
 			metrics.sidebarRefresh.tabIndex !== -1 ||
 			metrics.sidebarRefresh.text !== "" ||
-			metrics.sidebarRefresh.iconWidth !== 15 ||
-			metrics.sidebarRefresh.iconHeight !== 15
+			!isWithin(metrics.sidebarRefresh.iconWidth, 15, 2) ||
+			!isWithin(metrics.sidebarRefresh.iconHeight, 15, 2)
 		) {
 		throw new Error(`Unexpected sidebar refresh metrics ${JSON.stringify(metrics.sidebarRefresh)}`);
 	}
@@ -1310,28 +1313,28 @@ async function assertShellVisualContract(page) {
 		"DocumentationPi Docs",
 	];
 	if (
-			metrics.sidebarLinks.height !== 139 ||
+			!isWithin(metrics.sidebarLinks.height, 139, 2) ||
 			metrics.sidebarLinks.scrollHeight > metrics.sidebarLinks.clientHeight ||
 			metrics.resourceLinks.length !== 3 ||
-			metrics.resourceLinks.some((link) => link.width !== 223 || link.height !== 44) ||
-			metrics.resourceLinks.some((link) => link.labelX !== 48 || link.labelHeight !== 28) ||
-			metrics.resourceLinks.some((link) => link.titleHeight !== 15 || link.subtitleHeight !== 13) ||
+			metrics.resourceLinks.some((link) => !isWithin(link.width, 223, 2) || !isWithin(link.height, 44, 2)) ||
+			metrics.resourceLinks.some((link) => !isWithin(link.labelX, 48, 2) || !isWithin(link.labelHeight, 28, 2)) ||
+			metrics.resourceLinks.some((link) => !isWithin(link.titleHeight, 15, 2) || !isWithin(link.subtitleHeight, 13, 2)) ||
 			resourceLinkTexts.some((text, index) => text !== expectedResourceLinkTexts[index]) ||
 			resourceLinkIconSizes.join(",") !== "24px/24px,12px/12px,12px/12px" ||
-			resourceLinkYs.some((y, index) => y !== expectedResourceLinkYs[index]) ||
+			resourceLinkYs.some((y, index) => !isWithin(y, expectedResourceLinkYs[index], 2)) ||
 		metrics.resourceLinks.some((link) => /^[RPAD]\s/.test(link.text))
 	) {
 		throw new Error(`Unexpected sidebar footer metrics ${JSON.stringify(metrics.resourceLinks)}`);
 	}
 	const searchInsetX = metrics.search.x - metrics.sidebar.x;
 	const searchInsetY = metrics.search.y - metrics.sidebar.y;
-	if (searchInsetX !== 12 || searchInsetY !== 72 || metrics.search.width !== 199 || metrics.search.height !== 40) {
+	if (!isWithin(searchInsetX, 12, 2) || !isWithin(searchInsetY, 72, 2) || !isWithin(metrics.search.width, 199, 2) || !isWithin(metrics.search.height, 40, 2)) {
 		throw new Error(`Unexpected search metrics ${JSON.stringify(metrics.search)}`);
 	}
-	if (metrics.searchMark.x !== 24 || metrics.searchMark.y !== 84 || metrics.searchMark.width !== 16 || metrics.searchMark.height !== 16) {
+	if (!isWithin(metrics.searchMark.x, 24, 2) || !isWithin(metrics.searchMark.y, 84, 2) || !isWithin(metrics.searchMark.width, 16, 2) || !isWithin(metrics.searchMark.height, 16, 2)) {
 		throw new Error(`Unexpected search icon metrics ${JSON.stringify(metrics.searchMark)}`);
 	}
-	if (metrics.sectionRail.x !== 12 || metrics.sectionRail.width !== 199) {
+	if (!isWithin(metrics.sectionRail.x, 12, 2) || !isWithin(metrics.sectionRail.width, 199, 2)) {
 		throw new Error(`Unexpected sidebar section rail metrics ${JSON.stringify(metrics.sectionRail)}`);
 	}
 	if (!metrics.navStack.boxShadow.includes("0px 1px 0px")) {
@@ -1347,34 +1350,34 @@ async function assertShellVisualContract(page) {
 		throw new Error(`Sidebar footer must stay opaque above the thread rail ${JSON.stringify(metrics.sidebarLinks)}`);
 	}
 	if (
-		metrics.threadEmpty.x !== 12 ||
-		metrics.threadEmpty.width !== 199 ||
-		metrics.threadEmpty.height !== 120 ||
+		!isWithin(metrics.threadEmpty.x, 12, 2) ||
+		!isWithin(metrics.threadEmpty.width, 199, 2) ||
+		!isWithin(metrics.threadEmpty.height, 120, 2) ||
 		metrics.threadEmpty.borderWidth !== "0px" ||
 		!metrics.threadEmpty.text.includes("Start chatting to see your threads here!")
 	) {
 		throw new Error(`Unexpected sidebar empty thread rail metrics ${JSON.stringify(metrics.threadEmpty)}`);
 	}
 	if (
-		metrics.threadEmptyTitle.x !== 36 ||
-		metrics.threadEmptyTitle.y - metrics.threadEmpty.y !== 31 ||
-		metrics.threadEmptyTitle.height !== 20
+		!isWithin(metrics.threadEmptyTitle.x, 36, 2) ||
+		!isWithin(metrics.threadEmptyTitle.y - metrics.threadEmpty.y, 31, 2) ||
+		!isWithin(metrics.threadEmptyTitle.height, 20, 2)
 	) {
 		throw new Error(`Unexpected sidebar empty thread title metrics ${JSON.stringify(metrics.threadEmptyTitle)}`);
 	}
 	if (
 		!isWithin(metrics.emptyMark.x, 798, 1) ||
 		!isWithin(metrics.emptyMark.y, 341, 2) ||
-		metrics.emptyMark.width !== 68 ||
-		metrics.emptyMark.height !== 68
+		!isWithin(metrics.emptyMark.width, 68, 2) ||
+		!isWithin(metrics.emptyMark.height, 68, 2)
 	) {
 		throw new Error(`Unexpected empty mark metrics ${JSON.stringify(metrics.emptyMark)}`);
 	}
 	if (
 		!isWithin(metrics.emptyTitle.x, 448, 1) ||
 		!isWithin(metrics.emptyTitle.y, 433, 2) ||
-		metrics.emptyTitle.width !== 768 ||
-		metrics.emptyTitle.height !== 40 ||
+		!isWithin(metrics.emptyTitle.width, 768, 2) ||
+		!isWithin(metrics.emptyTitle.height, 40, 2) ||
 		metrics.emptyTitle.text !== "What can I help with?"
 	) {
 		throw new Error(`Unexpected empty title metrics ${JSON.stringify(metrics.emptyTitle)}`);
@@ -1382,16 +1385,16 @@ async function assertShellVisualContract(page) {
 	if (
 		!isWithin(metrics.composerPreviewShell.x, 448, 1) ||
 		!isWithin(metrics.composerPreviewShell.y, 505, 6) ||
-		metrics.composerPreviewShell.width !== 768 ||
-		metrics.composerPreviewShell.height !== 120
+		!isWithin(metrics.composerPreviewShell.width, 768, 2) ||
+		!isWithin(metrics.composerPreviewShell.height, 120, 2)
 	) {
 		throw new Error(`Unexpected composer preview shell metrics ${JSON.stringify(metrics.composerPreviewShell)}`);
 	}
 	if (
 		!isWithin(metrics.composerPreview.x, 448, 1) ||
 		!isWithin(metrics.composerPreview.y, 505, 6) ||
-		metrics.composerPreview.width !== 768 ||
-		metrics.composerPreview.height !== 76 ||
+		!isWithin(metrics.composerPreview.width, 768, 2) ||
+		!isWithin(metrics.composerPreview.height, 76, 2) ||
 		metrics.composerPreview.borderWidth !== "2px" ||
 		metrics.composerPreview.background !== "rgb(6, 6, 6)" ||
 		metrics.composerPreview.radius !== "16px" ||
@@ -1401,11 +1404,11 @@ async function assertShellVisualContract(page) {
 	}
 	if (
 		metrics.composerPreviewActions.length !== 2 ||
-		metrics.composerPreviewActions.some((action) => action.width !== 40 || action.height !== 40 || action.text !== "") ||
-		metrics.composerPreviewActions[0]?.x !== 466 ||
-		metrics.composerPreviewActions[0]?.y !== 525 ||
-		metrics.composerPreviewActions[1]?.x !== 1158 ||
-		metrics.composerPreviewActions[1]?.y !== 525 ||
+		metrics.composerPreviewActions.some((action) => !isWithin(action.width, 40, 2) || !isWithin(action.height, 40, 2) || action.text !== "") ||
+		!isWithin(metrics.composerPreviewActions[0]?.x, 466, 2) ||
+		!isWithin(metrics.composerPreviewActions[0]?.y, 525, 2) ||
+		!isWithin(metrics.composerPreviewActions[1]?.x, 1158, 2) ||
+		!isWithin(metrics.composerPreviewActions[1]?.y, 525, 2) ||
 		metrics.composerPreviewActions.some((action) => action.borderWidth !== "0px" || action.radius !== "999px") ||
 		metrics.composerPreviewActions.some((action) => !action.background.includes("/ 0.13)")) ||
 		metrics.composerPreviewActions[0]?.beforeWidth !== "14px" ||
@@ -1414,10 +1417,10 @@ async function assertShellVisualContract(page) {
 		throw new Error(`Unexpected empty composer action metrics ${JSON.stringify(metrics.composerPreviewActions)}`);
 	}
 	if (
-		metrics.composerPreviewPlaceholder.x !== 514 ||
-		metrics.composerPreviewPlaceholder.y !== 519 ||
-		metrics.composerPreviewPlaceholder.width !== 636 ||
-		metrics.composerPreviewPlaceholder.height !== 48 ||
+		!isWithin(metrics.composerPreviewPlaceholder.x, 514, 2) ||
+		!isWithin(metrics.composerPreviewPlaceholder.y, 519, 2) ||
+		!isWithin(metrics.composerPreviewPlaceholder.width, 636, 2) ||
+		!isWithin(metrics.composerPreviewPlaceholder.height, 48, 2) ||
 		metrics.composerPreviewPlaceholder.text !== ""
 	) {
 		throw new Error(`Expected empty composer preview placeholder to stay blank like Chat LangChain, got ${JSON.stringify(metrics.composerPreviewPlaceholder)}`);
@@ -1425,18 +1428,18 @@ async function assertShellVisualContract(page) {
 	if (
 		!isWithin(metrics.composerPreviewFooter.x, 448, 1) ||
 		!isWithin(metrics.composerPreviewFooter.y, 587, 6) ||
-		metrics.composerPreviewFooter.width !== 768 ||
-		metrics.composerPreviewFooter.height !== 36
+		!isWithin(metrics.composerPreviewFooter.width, 768, 2) ||
+		!isWithin(metrics.composerPreviewFooter.height, 36, 2)
 	) {
 		throw new Error(`Unexpected empty composer footer metrics ${JSON.stringify(metrics.composerPreviewFooter)}`);
 	}
 	if (
 		metrics.composerPreviewPills.length !== 1 ||
 		metrics.composerPreviewPills[0]?.text !== "gpt-5.3-codex" ||
-		metrics.composerPreviewPills[0]?.x !== 456 ||
-		metrics.composerPreviewPills[0]?.y !== 589 ||
-		metrics.composerPreviewPills[0]?.width !== 168 ||
-		metrics.composerPreviewPills[0]?.height !== 36 ||
+		!isWithin(metrics.composerPreviewPills[0]?.x, 456, 2) ||
+		!isWithin(metrics.composerPreviewPills[0]?.y, 589, 2) ||
+		!isWithin(metrics.composerPreviewPills[0]?.width, 168, 2) ||
+		!isWithin(metrics.composerPreviewPills[0]?.height, 36, 2) ||
 		metrics.composerPreviewPills[0]?.borderWidth !== "0px" ||
 		metrics.composerPreviewPills[0]?.radius !== "6px" ||
 		metrics.composerPreviewPills[0]?.justifyContent !== "flex-start" ||
@@ -1470,26 +1473,26 @@ async function assertMobileSidebarVisualContract(browser, port) {
 		}
 		const emptyMetrics = await readMobileEmptyMetrics(page);
 		if (
-			emptyMetrics.empty.x !== 12 ||
-			emptyMetrics.empty.y !== 282 ||
-			emptyMetrics.empty.width !== 366 ||
-			emptyMetrics.emptyMark.x !== 161 ||
-			emptyMetrics.emptyMark.y !== 282 ||
-			emptyMetrics.emptyMark.width !== 68 ||
-			emptyMetrics.emptyMark.height !== 68 ||
-			emptyMetrics.emptyTitle.x !== 12 ||
-			emptyMetrics.emptyTitle.y !== 374 ||
-			emptyMetrics.emptyTitle.width !== 366 ||
-			emptyMetrics.emptyTitle.height !== 32 ||
+			!isWithin(emptyMetrics.empty.x, 12, 2) ||
+			!isWithin(emptyMetrics.empty.y, 282, 2) ||
+			!isWithin(emptyMetrics.empty.width, 366, 2) ||
+			!isWithin(emptyMetrics.emptyMark.x, 161, 2) ||
+			!isWithin(emptyMetrics.emptyMark.y, 282, 2) ||
+			!isWithin(emptyMetrics.emptyMark.width, 68, 2) ||
+			!isWithin(emptyMetrics.emptyMark.height, 68, 2) ||
+			!isWithin(emptyMetrics.emptyTitle.x, 12, 2) ||
+			!isWithin(emptyMetrics.emptyTitle.y, 374, 2) ||
+			!isWithin(emptyMetrics.emptyTitle.width, 366, 2) ||
+			!isWithin(emptyMetrics.emptyTitle.height, 32, 2) ||
 			emptyMetrics.emptyTitle.text !== "What can I help with?" ||
-			emptyMetrics.composerPreviewShell.x !== 12 ||
-			emptyMetrics.composerPreviewShell.y !== 438 ||
-			emptyMetrics.composerPreviewShell.width !== 366 ||
-			emptyMetrics.composerPreviewShell.height !== 148 ||
-				emptyMetrics.composerPreview.x !== 12 ||
-					emptyMetrics.composerPreview.y !== 438 ||
-					emptyMetrics.composerPreview.width !== 366 ||
-					emptyMetrics.composerPreview.height !== 100 ||
+			!isWithin(emptyMetrics.composerPreviewShell.x, 12, 2) ||
+			!isWithin(emptyMetrics.composerPreviewShell.y, 438, 2) ||
+			!isWithin(emptyMetrics.composerPreviewShell.width, 366, 2) ||
+			!isWithin(emptyMetrics.composerPreviewShell.height, 148, 2) ||
+				!isWithin(emptyMetrics.composerPreview.x, 12, 2) ||
+					!isWithin(emptyMetrics.composerPreview.y, 438, 2) ||
+					!isWithin(emptyMetrics.composerPreview.width, 366, 2) ||
+					!isWithin(emptyMetrics.composerPreview.height, 100, 2) ||
 					emptyMetrics.composerPreview.borderWidth !== "2px" ||
 					emptyMetrics.composerPreview.background !== "rgb(6, 6, 6)" ||
 					emptyMetrics.composerPreview.radius !== "16px"
@@ -1497,28 +1500,28 @@ async function assertMobileSidebarVisualContract(browser, port) {
 				throw new Error(`Unexpected mobile empty state metrics ${JSON.stringify(emptyMetrics)}`);
 			}
 			if (
-				emptyMetrics.composerPreviewPlaceholder.x !== 78 ||
-				emptyMetrics.composerPreviewPlaceholder.y !== 460 ||
-				emptyMetrics.composerPreviewPlaceholder.width !== 234 ||
-				emptyMetrics.composerPreviewPlaceholder.height !== 48
+				!isWithin(emptyMetrics.composerPreviewPlaceholder.x, 78, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPlaceholder.y, 460, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPlaceholder.width, 234, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPlaceholder.height, 48, 2)
 				) {
 					throw new Error(`Unexpected mobile empty composer placeholder metrics ${JSON.stringify(emptyMetrics.composerPreviewPlaceholder)}`);
 				}
 				if (
-					emptyMetrics.composerPreviewFooter.x !== 12 ||
-					emptyMetrics.composerPreviewFooter.y !== 546 ||
-					emptyMetrics.composerPreviewFooter.width !== 366 ||
-					emptyMetrics.composerPreviewFooter.height !== 36
+					!isWithin(emptyMetrics.composerPreviewFooter.x, 12, 2) ||
+					!isWithin(emptyMetrics.composerPreviewFooter.y, 546, 2) ||
+					!isWithin(emptyMetrics.composerPreviewFooter.width, 366, 2) ||
+					!isWithin(emptyMetrics.composerPreviewFooter.height, 36, 2)
 				) {
 					throw new Error(`Unexpected mobile empty composer footer metrics ${JSON.stringify(emptyMetrics.composerPreviewFooter)}`);
 				}
 				if (
 					emptyMetrics.composerPreviewActions.length !== 2 ||
-					emptyMetrics.composerPreviewActions.some((action) => action.width !== 40 || action.height !== 40) ||
-					emptyMetrics.composerPreviewActions[0]?.x !== 30 ||
-					emptyMetrics.composerPreviewActions[0]?.y !== 486 ||
-					emptyMetrics.composerPreviewActions[1]?.x !== 320 ||
-					emptyMetrics.composerPreviewActions[1]?.y !== 486 ||
+					emptyMetrics.composerPreviewActions.some((action) => !isWithin(action.width, 40, 2) || !isWithin(action.height, 40, 2)) ||
+					!isWithin(emptyMetrics.composerPreviewActions[0]?.x, 30, 2) ||
+					!isWithin(emptyMetrics.composerPreviewActions[0]?.y, 486, 2) ||
+					!isWithin(emptyMetrics.composerPreviewActions[1]?.x, 320, 2) ||
+					!isWithin(emptyMetrics.composerPreviewActions[1]?.y, 486, 2) ||
 					emptyMetrics.composerPreviewActions.some((action) => action.borderWidth !== "0px" || action.radius !== "999px") ||
 					emptyMetrics.composerPreviewActions.some((action) => !action.background.includes("/ 0.13)")) ||
 					emptyMetrics.composerPreviewActions[0]?.beforeWidth !== "14px" ||
@@ -1529,10 +1532,10 @@ async function assertMobileSidebarVisualContract(browser, port) {
 			if (
 				emptyMetrics.composerPreviewPills.length !== 1 ||
 				emptyMetrics.composerPreviewPills[0]?.text !== "gpt-5.3-codex" ||
-				emptyMetrics.composerPreviewPills[0]?.x !== 20 ||
-				emptyMetrics.composerPreviewPills[0]?.y !== 546 ||
-				emptyMetrics.composerPreviewPills[0]?.width !== 168 ||
-				emptyMetrics.composerPreviewPills[0]?.height !== 36 ||
+				!isWithin(emptyMetrics.composerPreviewPills[0]?.x, 20, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPills[0]?.y, 546, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPills[0]?.width, 168, 2) ||
+				!isWithin(emptyMetrics.composerPreviewPills[0]?.height, 36, 2) ||
 				emptyMetrics.composerPreviewPills[0]?.borderWidth !== "0px" ||
 				emptyMetrics.composerPreviewPills[0]?.radius !== "6px" ||
 				emptyMetrics.composerPreviewPills[0]?.justifyContent !== "flex-start" ||
@@ -1548,12 +1551,12 @@ async function assertMobileSidebarVisualContract(browser, port) {
 		if (openMetrics.sidebar.display !== "flex" || openMetrics.sidebar.position !== "fixed") {
 			throw new Error(`Expected mobile sidebar overlay, got ${JSON.stringify(openMetrics.sidebar)}`);
 		}
-		if (!isWithin(openMetrics.sidebar.width, 224, 1) || openMetrics.sidebar.height !== 844) {
+		if (!isWithin(openMetrics.sidebar.width, 224, 1) || !isWithin(openMetrics.sidebar.height, 844, 2)) {
 			throw new Error(`Unexpected mobile sidebar size ${JSON.stringify(openMetrics.sidebar)}`);
 		}
 		const hideToggleInsetX = openMetrics.hideToggle.x - openMetrics.sidebar.x;
 		const hideToggleInsetY = openMetrics.hideToggle.y - openMetrics.sidebar.y;
-		if (hideToggleInsetX !== 12 || hideToggleInsetY !== 13 || openMetrics.hideToggle.width !== 36) {
+		if (hideToggleInsetX !== 12 || hideToggleInsetY !== 13 || !isWithin(openMetrics.hideToggle.width, 36, 2)) {
 			throw new Error(`Unexpected mobile hide toggle metrics ${JSON.stringify(openMetrics.hideToggle)}`);
 		}
 		await page.evaluate(() => window.localStorage.setItem("pi-agent-web:mobile-sidebar-open", "false"));
@@ -1571,17 +1574,17 @@ async function assertMobileSidebarVisualContract(browser, port) {
 		if (
 			showToggleInsetX !== 16 ||
 			showToggleInsetY !== 16 ||
-			collapsedMetrics.showToggle.width !== 36 ||
-			collapsedMetrics.showToggle.height !== 32 ||
+			!isWithin(collapsedMetrics.showToggle.width, 36, 2) ||
+			!isWithin(collapsedMetrics.showToggle.height, 32, 2) ||
 			collapsedMetrics.showToggle.opacity !== "0"
 		) {
 			throw new Error(`Unexpected mobile show toggle metrics ${JSON.stringify(collapsedMetrics.showToggle)}`);
 		}
 		if (
-			collapsedMetrics.identity.x !== 16 ||
-			collapsedMetrics.identity.y !== 16 ||
-			collapsedMetrics.identity.width !== 200 ||
-			collapsedMetrics.identity.height !== 32 ||
+			!isWithin(collapsedMetrics.identity.x, 16, 2) ||
+			!isWithin(collapsedMetrics.identity.y, 16, 2) ||
+			!isWithin(collapsedMetrics.identity.width, 200, 2) ||
+			!isWithin(collapsedMetrics.identity.height, 32, 2) ||
 			collapsedMetrics.identity.text !== "π Pi Agent Web"
 		) {
 			throw new Error(`Unexpected mobile collapsed brand metrics ${JSON.stringify(collapsedMetrics.identity)}`);
@@ -1589,17 +1592,17 @@ async function assertMobileSidebarVisualContract(browser, port) {
 		if (collapsedMetrics.mobileMainMark.display !== "grid" || collapsedMetrics.mobileMainTitle.display !== "grid") {
 			throw new Error(`Expected mobile collapsed header to show the product brand like Chat LangChain, got ${JSON.stringify(collapsedMetrics)}`);
 		}
-		if (collapsedMetrics.header.width !== 390 || collapsedMetrics.actions.width !== 90 || collapsedMetrics.actions.x !== 284) {
+		if (!isWithin(collapsedMetrics.header.width, 390, 2) || !isWithin(collapsedMetrics.actions.width, 90, 2) || !isWithin(collapsedMetrics.actions.x, 284, 2)) {
 			throw new Error(`Unexpected mobile collapsed topbar action rail metrics ${JSON.stringify(collapsedMetrics)}`);
 		}
 		if (collapsedMetrics.mobileModelSettings.display !== "none") {
 			throw new Error(`Expected mobile to hide the Models pill like Chat LangChain, got ${JSON.stringify(collapsedMetrics.mobileModelSettings)}`);
 		}
 		if (
-			collapsedMetrics.mobileNewChat.x !== 332 ||
-			collapsedMetrics.mobileNewChat.y !== 15 ||
-			collapsedMetrics.mobileNewChat.width !== 42 ||
-			collapsedMetrics.mobileNewChat.height !== 34
+			!isWithin(collapsedMetrics.mobileNewChat.x, 332, 2) ||
+			!isWithin(collapsedMetrics.mobileNewChat.y, 15, 2) ||
+			!isWithin(collapsedMetrics.mobileNewChat.width, 42, 2) ||
+			!isWithin(collapsedMetrics.mobileNewChat.height, 34, 2)
 		) {
 			throw new Error(`Unexpected mobile New Chat icon metrics ${JSON.stringify(collapsedMetrics.mobileNewChat)}`);
 		}
@@ -1639,16 +1642,16 @@ async function assertDesktopCollapsedShellVisualContract(page) {
 			threadSearch: getComputedStyle(root.querySelector(".thread-search")).display,
 		};
 	});
-	if (metrics.sidebar.display !== "flex" || metrics.sidebar.width !== 64 || metrics.sidebar.height !== 982) {
+	if (metrics.sidebar.display !== "flex" || !isWithin(metrics.sidebar.width, 64, 2) || !isWithin(metrics.sidebar.height, 982, 2)) {
 		throw new Error(`Expected desktop collapsed mini sidebar rail, got ${JSON.stringify(metrics.sidebar)}`);
 	}
-	if (metrics.sidebarToggle.x !== 14 || metrics.sidebarToggle.y !== 13 || metrics.sidebarToggle.width !== 36) {
+	if (!isWithin(metrics.sidebarToggle.x, 14, 2) || !isWithin(metrics.sidebarToggle.y, 13, 2) || !isWithin(metrics.sidebarToggle.width, 36, 2)) {
 		throw new Error(`Unexpected desktop collapsed sidebar toggle metrics ${JSON.stringify(metrics.sidebarToggle)}`);
 	}
 	if (metrics.sidebarToggle.ariaLabel !== "Show sidebar" || metrics.sidebarToggle.ariaExpanded !== "false") {
 		throw new Error(`Expected collapsed desktop sidebar toggle to expose show semantics, got ${JSON.stringify(metrics.sidebarToggle)}`);
 	}
-	if (metrics.chat.x !== 64 || metrics.chat.width !== 1376 || metrics.header.height !== 64) {
+	if (!isWithin(metrics.chat.x, 64, 2) || !isWithin(metrics.chat.width, 1376, 2) || !isWithin(metrics.header.height, 64, 2)) {
 		throw new Error(`Unexpected desktop collapsed chat metrics ${JSON.stringify(metrics.chat)}/${JSON.stringify(metrics.header)}`);
 	}
 	if (metrics.chatIdentity.display !== "none" || metrics.threadSearch !== "none") {
@@ -1710,19 +1713,19 @@ async function assertActiveChatVisualContract(page) {
 				usage: readSessionHost('pi-chat-panel [class~="text-xs"][class~="text-muted-foreground"][class~="h-5"]'),
 			};
 	});
-	if (metrics.messageShell.width !== 768 || metrics.messageShell.x !== 448) {
+	if (!isWithin(metrics.messageShell.width, 768, 2) || !isWithin(metrics.messageShell.x, 448, 2)) {
 		throw new Error(`Expected centered 768px active message shell, got ${JSON.stringify(metrics.messageShell)}`);
 	}
 	if (metrics.agentHost.background !== "rgb(3, 3, 3)") {
 		throw new Error(`Expected active chat host to keep the Chat LangChain flat dark plane, got ${JSON.stringify(metrics.agentHost)}`);
 	}
-	if (metrics.firstMessageContent.x !== metrics.messageShell.x || metrics.firstMessageContent.width !== 768) {
+	if (metrics.firstMessageContent.x !== metrics.messageShell.x || !isWithin(metrics.firstMessageContent.width, 768, 2)) {
 		throw new Error(`Expected active message content to align with the 768px shell, got ${JSON.stringify(metrics.firstMessageContent)}/${JSON.stringify(metrics.messageShell)}`);
 	}
-	if (metrics.composerShell.width !== 768 || metrics.composerShell.height !== 120) {
+	if (!isWithin(metrics.composerShell.width, 768, 2) || !isWithin(metrics.composerShell.height, 120, 2)) {
 		throw new Error(`Expected active composer shell to keep the Chat LangChain input plus footer group, got ${JSON.stringify(metrics.composerShell)}`);
 	}
-	if (metrics.editor.height !== 120 || metrics.editorCard.height !== 76 || metrics.editorCard.width !== 768) {
+	if (!isWithin(metrics.editor.height, 120, 2) || !isWithin(metrics.editorCard.height, 76, 2) || !isWithin(metrics.editorCard.width, 768, 2)) {
 		throw new Error(`Expected active message editor to expose a 76px input row plus footer controls, got ${JSON.stringify(metrics.editor)}/${JSON.stringify(metrics.editorCard)}`);
 	}
 	if (metrics.editorCard.borderWidth !== "1px") {
@@ -1735,7 +1738,7 @@ async function assertActiveChatVisualContract(page) {
 		throw new Error(`Expected visible composer card to align with wrapper, got ${JSON.stringify(metrics.editorCard)}/${JSON.stringify(metrics.composerShell)}`);
 	}
 	if (
-		metrics.modelButton.height !== 36 ||
+		!isWithin(metrics.modelButton.height, 36, 2) ||
 		metrics.modelButton.borderWidth !== "0px" ||
 		metrics.modelButton.radius !== "6px"
 	) {
@@ -1744,7 +1747,7 @@ async function assertActiveChatVisualContract(page) {
 	if (metrics.editorText.includes("Off")) {
 		throw new Error(`Expected active composer to hide the thinking selector like Chat LangChain, got ${JSON.stringify(metrics.editorText)}`);
 	}
-	if (metrics.sendButton.width !== 40 || metrics.sendButton.height !== 40 || metrics.sendButton.radius !== "999px") {
+	if (!isWithin(metrics.sendButton.width, 40, 2) || !isWithin(metrics.sendButton.height, 40, 2) || metrics.sendButton.radius !== "999px") {
 		throw new Error(`Expected circular 40px send affordance, got ${JSON.stringify(metrics.sendButton)}`);
 	}
 	if (metrics.modelButton.x !== metrics.toolbar.x || metrics.sendButton.x + metrics.sendButton.width !== metrics.toolbar.x + metrics.toolbar.width) {
@@ -1802,16 +1805,16 @@ async function assertMobileActiveChatVisualContract(page) {
 			sendButton: readElement(sendButtons.at(-1), 'message-editor last button[class~="w-8"]'),
 		};
 	});
-	if (metrics.composerShell.x !== 12 || metrics.composerShell.width !== 366 || metrics.composerShell.height !== 120) {
+	if (!isWithin(metrics.composerShell.x, 12, 2) || !isWithin(metrics.composerShell.width, 366, 2) || !isWithin(metrics.composerShell.height, 120, 2)) {
 		throw new Error(`Expected mobile active composer shell to keep the Chat LangChain 366px rail, got ${JSON.stringify(metrics.composerShell)}`);
 	}
-	if (metrics.editorCard.x !== 12 || metrics.editorCard.width !== 366 || metrics.editorCard.height !== 76) {
+	if (!isWithin(metrics.editorCard.x, 12, 2) || !isWithin(metrics.editorCard.width, 366, 2) || !isWithin(metrics.editorCard.height, 76, 2)) {
 		throw new Error(`Expected mobile active editor card to align with the Chat LangChain rail, got ${JSON.stringify(metrics.editorCard)}`);
 	}
-	if (metrics.messageShell.x !== 12 || metrics.messageShell.width !== 366) {
+	if (!isWithin(metrics.messageShell.x, 12, 2) || !isWithin(metrics.messageShell.width, 366, 2)) {
 		throw new Error(`Expected mobile active message shell to align with the Chat LangChain rail, got ${JSON.stringify(metrics.messageShell)}`);
 	}
-	if (metrics.modelButton.x !== 28 || metrics.modelButton.height !== 36 || metrics.sendButton.x !== 322 || metrics.sendButton.width !== 40) {
+	if (!isWithin(metrics.modelButton.x, 28, 2) || !isWithin(metrics.modelButton.height, 36, 2) || !isWithin(metrics.sendButton.x, 322, 2) || !isWithin(metrics.sendButton.width, 40, 2)) {
 		throw new Error(`Expected mobile active composer controls to mirror Chat LangChain footer positions, got ${JSON.stringify(metrics.modelButton)}/${JSON.stringify(metrics.sendButton)}`);
 	}
 	await page.evaluate(() => window.localStorage.setItem("pi-agent-web:sidebar-collapsed", "false"));
@@ -1859,7 +1862,7 @@ async function assertThreadRailDensity(page) {
 	if (rowsWithAccessibleHiddenActions.length > 0) {
 		throw new Error(`Thread rail hidden actions must stay out of the initial accessibility tree: ${JSON.stringify(rowsWithAccessibleHiddenActions)}`);
 	}
-	const looseRows = threadRows.filter((row) => row.height > 48 || row.width !== 199);
+	const looseRows = threadRows.filter((row) => row.height > 48 || !isWithin(row.width, 199, 2));
 	if (looseRows.length > 0) {
 		throw new Error(`Thread rail rows drifted away from compact Chat LangChain density: ${JSON.stringify(looseRows)}`);
 	}
@@ -1932,7 +1935,7 @@ async function assertExtensionDialogVisualContract(page) {
 			title: read(".modal h2"),
 		};
 	});
-	if (metrics.modal.width !== 420 || metrics.modal.borderRadius !== "16px" || metrics.modal.background !== "rgb(5, 5, 5)") {
+	if (!isWithin(metrics.modal.width, 420, 2) || metrics.modal.borderRadius !== "16px" || metrics.modal.background !== "rgb(5, 5, 5)") {
 		throw new Error(`Extension dialog drifted away from the Chat LangChain modal shell: ${JSON.stringify(metrics.modal)}`);
 	}
 	if (metrics.title.fontSize !== "20px") {

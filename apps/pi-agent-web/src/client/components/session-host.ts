@@ -224,9 +224,9 @@ export class PiAgentSessionHost extends LitElement {
 			chatPanel.agentInterface.enableThinkingSelector = false;
 		}
 		await chatPanel.updateComplete;
-		this.syncActiveComposerPlaceholder();
+		this.syncActiveComposerPlaceholder(chatPanel);
 		this.composerPlaceholderObserver?.disconnect();
-		this.composerPlaceholderObserver = new MutationObserver(() => this.syncActiveComposerPlaceholder());
+		this.composerPlaceholderObserver = new MutationObserver(() => this.syncActiveComposerPlaceholder(chatPanel));
 		this.composerPlaceholderObserver.observe(chatPanel, {
 			childList: true,
 			subtree: true,
@@ -235,8 +235,12 @@ export class PiAgentSessionHost extends LitElement {
 		});
 	}
 
-	private syncActiveComposerPlaceholder(): void {
-		const textarea = this.querySelector("message-editor textarea") as HTMLTextAreaElement | null;
+	private syncActiveComposerPlaceholder(chatPanel: ChatPanel): void {
+		// Scope the lookup to the observed panel so a transiently coexisting
+		// second panel (during session swap) can never receive the override.
+		// The equality guard below is load-bearing: setting `placeholder`
+		// retriggers this observer, and the guard is what breaks the loop.
+		const textarea = chatPanel.querySelector("message-editor textarea") as HTMLTextAreaElement | null;
 		if (!textarea) return;
 		if (textarea.placeholder !== ACTIVE_COMPOSER_PLACEHOLDER) {
 			textarea.placeholder = ACTIVE_COMPOSER_PLACEHOLDER;
