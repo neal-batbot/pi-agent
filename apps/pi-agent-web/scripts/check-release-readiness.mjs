@@ -30,7 +30,18 @@ const files = await readFiles({
 	packageProcessRunner: "src/server/package-process-runner.ts",
 	packageActionWorker: "src/server/package-action-worker.ts",
 	packageJobOutcome: "src/client/package-job-outcome.ts",
-	clientApp: "src/client/app.ts",
+	// app shell sources: app.ts plus its composed style modules, so shell CSS
+	// contract clauses keep matching after the static-styles extraction.
+	clientApp: [
+		"src/client/app.ts",
+		"src/client/styles/base.ts",
+		"src/client/styles/shell-sidebar.ts",
+		"src/client/styles/chat.ts",
+		"src/client/styles/agent-host-overrides.ts",
+		"src/client/styles/empty-state.ts",
+		"src/client/styles/workbench.ts",
+		"src/client/styles/modal-responsive.ts",
+	],
 	restartRecovery: "src/server/restart-recovery.ts",
 	sessionRoutes: "src/server/routes/sessions.ts",
 	sessionLifecycleActions: "src/server/session-lifecycle-actions.ts",
@@ -583,7 +594,11 @@ console.log(`Pi Agent Web release readiness smoke passed (${checks.length} check
 
 async function readFiles(pathsByName) {
 	const entries = await Promise.all(
-		Object.entries(pathsByName).map(async ([name, path]) => [name, await readFile(resolve(root, path), "utf8")]),
+		Object.entries(pathsByName).map(async ([name, pathOrPaths]) => {
+			const paths = Array.isArray(pathOrPaths) ? pathOrPaths : [pathOrPaths];
+			const sources = await Promise.all(paths.map((path) => readFile(resolve(root, path), "utf8")));
+			return [name, sources.join("\n")];
+		}),
 	);
 	return Object.fromEntries(entries);
 }

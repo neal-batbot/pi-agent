@@ -25,6 +25,13 @@ const bundleText = bundle.outputFiles[0]?.text ?? "";
 // `npm run check` is the real guarantee for e2e coverage.
 const sourceFiles = await readSources([
 	"src/client/app.ts",
+	"src/client/styles/base.ts",
+	"src/client/styles/shell-sidebar.ts",
+	"src/client/styles/chat.ts",
+	"src/client/styles/agent-host-overrides.ts",
+	"src/client/styles/empty-state.ts",
+	"src/client/styles/workbench.ts",
+	"src/client/styles/modal-responsive.ts",
 	"src/client/components/session-host.ts",
 	"src/client/components/session-host-state.ts",
 	"src/client/components/project-nav.ts",
