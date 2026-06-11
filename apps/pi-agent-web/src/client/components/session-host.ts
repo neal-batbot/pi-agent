@@ -4,7 +4,7 @@ import { html, LitElement, type PropertyValues, type TemplateResult } from "lit"
 import type { SessionStatus, SessionSummary } from "../../shared/types.js";
 import type { RemotePiAgentSession } from "../remote-session.js";
 import { asWebUiAgentSession } from "../web-ui-session-adapter.js";
-import { getSessionHostEmptyState } from "./session-host-state.js";
+import { emptyComposerModelLabel, getSessionHostEmptyState } from "./session-host-state.js";
 
 interface SessionOverviewStats {
 	changedFileCount: number;
@@ -248,9 +248,7 @@ export class PiAgentSessionHost extends LitElement {
 	}
 
 	private get emptyComposerModelLabel(): string {
-		if (!this.selectedModelKey) return "gpt-5.3-codex";
-		const modelId = this.selectedModelKey.split("/").at(-1);
-		return modelId || this.selectedModelKey;
+		return emptyComposerModelLabel(this.selectedModelKey);
 	}
 }
 

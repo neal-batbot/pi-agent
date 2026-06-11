@@ -137,13 +137,20 @@ export function sessionArchiveAction(session: Pick<SessionSummary, "archived">):
 	return session.archived ? "restore" : "archive";
 }
 
-function matchesQuery(values: string[], query: string): boolean {
+export function matchesQuery(values: string[], query: string): boolean {
 	const normalized = query.trim().toLowerCase();
 	if (!normalized) return true;
 	return values.some((value) => value.toLowerCase().includes(normalized));
 }
 
-function filteredNavigation(options: ProjectNavOptions): {
+export interface NavigationFilterInput {
+	projects: Project[];
+	sessions: SessionSummary[];
+	workspaces: Workspace[];
+	sidebarQuery: string;
+}
+
+export function filteredNavigation(options: NavigationFilterInput): {
 	projects: Project[];
 	sessions: SessionSummary[];
 	workspaces: Workspace[];
@@ -287,14 +294,18 @@ function renderSessionStatus(session: SessionSummary): TemplateResult {
 	return html`<span class="chip ${session.status === "streaming" ? "live" : ""}">${session.status}</span>`;
 }
 
-function sessionMetaText(session: SessionSummary): string {
+// Hoisted: Intl.DateTimeFormat construction is expensive and sessionMetaText
+// runs per visible session row on every sidebar render.
+const SESSION_META_DATE_FORMAT = new Intl.DateTimeFormat("en-US", {
+	day: "numeric",
+	hour: "2-digit",
+	minute: "2-digit",
+	month: "short",
+});
+
+export function sessionMetaText(session: Pick<SessionSummary, "archived" | "updatedAt">): string {
 	if (session.archived) return "archived";
 	const date = new Date(session.updatedAt);
 	if (Number.isNaN(date.getTime())) return session.updatedAt;
-	return new Intl.DateTimeFormat("en-US", {
-		day: "numeric",
-		hour: "2-digit",
-		minute: "2-digit",
-		month: "short",
-	}).format(date);
+	return SESSION_META_DATE_FORMAT.format(date);
 }
