@@ -95,7 +95,7 @@ export const shellSidebarStyles = css`
 		pointer-events: auto;
 	}
 
-	.sidebar-refresh:hover {
+	.sidebar-refresh:hover:not(:disabled) {
 		background: color-mix(in oklch, var(--text) 5%, transparent);
 		color: var(--text);
 	}
@@ -342,6 +342,7 @@ export const shellSidebarStyles = css`
 		height: 22px;
 		place-items: center;
 		border-color: transparent;
+		border-radius: 6px;
 		background: transparent;
 		color: var(--muted-text);
 		cursor: pointer;
@@ -373,7 +374,7 @@ export const shellSidebarStyles = css`
 		pointer-events: auto;
 	}
 
-	.thread-action:hover {
+	.thread-action:hover:not(:disabled) {
 		background: color-mix(in oklch, var(--text) 6%, transparent);
 		color: var(--text);
 	}

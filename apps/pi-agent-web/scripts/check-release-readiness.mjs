@@ -261,8 +261,8 @@ const checks = [
 			files.clientApp.includes(".sidebar > .header:hover .sidebar-refresh") &&
 			files.projectNav.includes("sidebar-refresh") &&
 			files.projectNav.includes("refresh-mark") &&
-			files.projectNav.includes('aria-hidden="true"'),
-		"sidebar header must keep the uppercase Threads label and a hover-only non-interactive refresh affordance",
+			files.projectNav.includes('aria-label="Refresh projects and sessions"'),
+		"sidebar header must keep the uppercase Threads label and a hover-revealed accessible refresh button",
 	],
 	[
 		files.clientApp.includes("scrollbar-width: thin") &&

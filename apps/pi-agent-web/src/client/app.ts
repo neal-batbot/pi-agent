@@ -158,6 +158,7 @@ const SIDEBAR_COLLAPSED_STORAGE_KEY = "pi-agent-web:sidebar-collapsed";
 const MOBILE_SIDEBAR_OPEN_STORAGE_KEY = "pi-agent-web:mobile-sidebar-open";
 const MOBILE_SIDEBAR_QUERY = "(max-width: 720px)";
 const WEB_UI_DIALOG_STYLE_ID = "pi-agent-web-web-ui-dialog-styles";
+const SIDEBAR_QUERY_DEBOUNCE_MS = 120;
 
 function isMobileShellViewport(): boolean {
 	return window.matchMedia(MOBILE_SIDEBAR_QUERY).matches;
@@ -183,6 +184,10 @@ function isEditableElement(target: EventTarget | null): boolean {
 	return target.isContentEditable;
 }
 
+// Near-max int32 so the body-mounted model dialog floats above every shell
+// surface, including other body-level overlays from packages/web-ui.
+const WEB_UI_DIALOG_Z_INDEX = 2147483000;
+
 function ensureWebUiDialogStyles(): void {
 	if (document.getElementById(WEB_UI_DIALOG_STYLE_ID)) return;
 	const style = document.createElement("style");
@@ -190,7 +195,7 @@ function ensureWebUiDialogStyles(): void {
 	style.textContent = `
 agent-model-selector {
 	position: relative;
-	z-index: 2147483000;
+	z-index: ${WEB_UI_DIALOG_Z_INDEX};
 	color: #f0f0f0;
 	font: 14px/1.43 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
 }
@@ -198,14 +203,14 @@ agent-model-selector {
 agent-model-selector > .fixed.inset-0 {
 	position: fixed;
 	inset: 0;
-	z-index: 2147483000;
+	z-index: ${WEB_UI_DIALOG_Z_INDEX};
 	background: color-mix(in oklch, #000 52%, transparent);
 	backdrop-filter: blur(4px);
 }
 
 agent-model-selector > .fixed.inset-0 > .fixed {
 	position: fixed;
-	z-index: 2147483001;
+	z-index: ${WEB_UI_DIALOG_Z_INDEX + 1};
 	overflow: hidden;
 	border: 1px solid color-mix(in oklch, #f0f0f0 12%, transparent);
 	border-radius: 16px;
@@ -260,6 +265,7 @@ class PiAgentWebApp extends LitElement {
 	private interruptedPrompt = "";
 	private packageQuery = "";
 	private sidebarQuery = "";
+	private sidebarQueryTimer: number | undefined;
 	private packageType: PackageType | "all" = "all";
 	private packagePage = 1;
 	private packageScope: PackageScope = "project";
@@ -290,6 +296,7 @@ class PiAgentWebApp extends LitElement {
 	}
 
 	override disconnectedCallback(): void {
+		window.clearTimeout(this.sidebarQueryTimer);
 		window.removeEventListener("keydown", this.handleGlobalKeydown);
 		window.removeEventListener("resize", this.handleSidebarViewportChange);
 		this.mobileSidebarMediaQuery?.removeEventListener("change", this.handleSidebarViewportChange);
@@ -323,6 +330,22 @@ class PiAgentWebApp extends LitElement {
 		}
 		this.renderRoot.querySelector<HTMLInputElement>('input[aria-label="Search threads"]')?.focus();
 	};
+
+	// Debounced so each keystroke does not re-filter and re-render the whole
+	// nav; clearing flushes immediately so Escape and the Clear button feel
+	// instant.
+	private scheduleSidebarQuery(query: string): void {
+		window.clearTimeout(this.sidebarQueryTimer);
+		if (!query.trim()) {
+			this.sidebarQuery = query;
+			this.requestUpdate();
+			return;
+		}
+		this.sidebarQueryTimer = window.setTimeout(() => {
+			this.sidebarQuery = query;
+			this.requestUpdate();
+		}, SIDEBAR_QUERY_DEBOUNCE_MS);
+	}
 
 	private toggleSidebar = (): void => {
 		this.sidebarCollapsed = !this.sidebarCollapsed;
@@ -982,10 +1005,7 @@ class PiAgentWebApp extends LitElement {
 				if (!open) this.projectPath = "";
 				this.requestUpdate();
 			},
-			onSidebarQueryChange: (query) => {
-				this.sidebarQuery = query;
-				this.requestUpdate();
-			},
+			onSidebarQueryChange: (query) => this.scheduleSidebarQuery(query),
 			onToggleSidebar: this.toggleSidebar,
 			onCreateProject: () => void this.createProject(),
 			onDeleteProject: (projectId) => void this.deleteProject(projectId),

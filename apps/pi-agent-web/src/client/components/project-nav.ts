@@ -52,9 +52,9 @@ export function renderProjectNavigation(options: ProjectNavOptions): TemplateRes
 				<div class="chat-title">
 					<h1>Threads</h1>
 				</div>
-				<span class="sidebar-refresh" title="Refresh" aria-hidden="true" @click=${options.onReload}>
+				<button class="sidebar-refresh" title="Refresh" aria-label="Refresh projects and sessions" @click=${options.onReload}>
 					<span class="refresh-mark" aria-hidden="true"></span>
-				</span>
+				</button>
 			</div>
 			<div class="thread-search">
 				<span class="search-mark" aria-hidden="true"></span>
@@ -99,7 +99,7 @@ export function renderProjectNavigation(options: ProjectNavOptions): TemplateRes
 				<button class="resource-link action-link" title="Actions" @click=${options.onOpenActions}>
 					<span><strong>Action Palette</strong><span class="muted">Commands & Tools</span></span>
 				</button>
-				<a class="resource-link docs-link" href="https://pi.dev/docs" target="_blank" rel="noreferrer">
+				<a class="resource-link docs-link" href="https://pi.dev/docs" target="_blank" rel="noopener noreferrer">
 					<span><strong>Documentation</strong><span class="muted">Pi Docs</span></span>
 				</a>
 			</div>
@@ -258,17 +258,17 @@ function renderSessions(options: ProjectNavOptions, sessions: SessionSummary[]):
 								>
 									<div class="item-row">
 										<strong class="truncate">${session.title}</strong>
-										<span
+										<button
 											class="ghost thread-action"
-											aria-hidden="true"
 											title=${session.archived ? "Restore session" : "Archive session"}
+											aria-label=${session.archived ? "Restore session" : "Archive session"}
 											@click=${(event: Event) => {
 												event.stopPropagation();
 												options.onSessionAction(sessionArchiveAction(session), session.id);
 											}}
 										>
 											<span class="thread-action-dots" aria-hidden="true"><span></span><span></span><span></span></span>
-										</span>
+										</button>
 									</div>
 									${renderSessionMeta(session)}
 								</div>

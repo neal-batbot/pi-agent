@@ -1085,6 +1085,8 @@ async function assertShellVisualContract(page) {
 			const iconRect = icon?.getBoundingClientRect();
 			return {
 				ariaHidden: element.getAttribute("aria-hidden") || "",
+				ariaLabel: element.getAttribute("aria-label") || "",
+				tagName: element.tagName.toLowerCase(),
 				background: style.backgroundColor,
 				backgroundImage: style.backgroundImage,
 				borderWidth: style.borderWidth,
@@ -1295,8 +1297,10 @@ async function assertShellVisualContract(page) {
 			!isWithin(metrics.sidebarRefresh.width, 32, 2) ||
 			metrics.sidebarRefresh.borderWidth !== "0px" ||
 			metrics.sidebarRefresh.pointerEvents !== "none" ||
-			metrics.sidebarRefresh.ariaHidden !== "true" ||
-			metrics.sidebarRefresh.tabIndex !== -1 ||
+			metrics.sidebarRefresh.tagName !== "button" ||
+			metrics.sidebarRefresh.ariaHidden !== "" ||
+			metrics.sidebarRefresh.ariaLabel === "" ||
+			metrics.sidebarRefresh.tabIndex !== 0 ||
 			metrics.sidebarRefresh.text !== "" ||
 			!isWithin(metrics.sidebarRefresh.iconWidth, 15, 2) ||
 			!isWithin(metrics.sidebarRefresh.iconHeight, 15, 2)
@@ -1834,6 +1838,7 @@ async function assertThreadRailDensity(page) {
 				? getComputedStyle(row.querySelector(".thread-action")).pointerEvents
 				: "",
 			actionAriaHidden: row.querySelector(".thread-action")?.getAttribute("aria-hidden") || "",
+			actionAriaLabel: row.querySelector(".thread-action")?.getAttribute("aria-label") || "",
 			actionTagName: row.querySelector(".thread-action")?.tagName.toLowerCase() || "",
 			actionText: row.querySelector(".thread-action")?.textContent?.trim() || "",
 			chips: [...row.querySelectorAll(".chip")].map((chip) => chip.textContent?.trim() || ""),
@@ -1858,9 +1863,11 @@ async function assertThreadRailDensity(page) {
 	if (rowsWithInvisiblePointerTargets.length > 0) {
 		throw new Error(`Thread rail hidden actions must not create invisible pointer targets: ${JSON.stringify(rowsWithInvisiblePointerTargets)}`);
 	}
-	const rowsWithAccessibleHiddenActions = threadRows.filter((row) => row.actionAriaHidden !== "true" || row.actionTagName === "button");
+	const rowsWithAccessibleHiddenActions = threadRows.filter(
+		(row) => row.actionAriaHidden !== "" || row.actionTagName !== "button" || row.actionAriaLabel === "",
+	);
 	if (rowsWithAccessibleHiddenActions.length > 0) {
-		throw new Error(`Thread rail hidden actions must stay out of the initial accessibility tree: ${JSON.stringify(rowsWithAccessibleHiddenActions)}`);
+		throw new Error(`Thread rail actions must stay labelled buttons in the accessibility tree: ${JSON.stringify(rowsWithAccessibleHiddenActions)}`);
 	}
 	const looseRows = threadRows.filter((row) => row.height > 48 || !isWithin(row.width, 199, 2));
 	if (looseRows.length > 0) {
