@@ -1,0 +1,135 @@
+import type { EvidenceCitation, RunOutcome, RunUsage, ToolError, WikiRunEvent } from "@wiki-platform/contracts";
+import { EMPTY_RUN_USAGE } from "@wiki-platform/contracts";
+
+export interface NormalizerOptions {
+	readonly runId: string;
+	readonly sessionId: string;
+	readonly now: () => string;
+}
+
+/**
+ * Projects Pi's session events onto the platform's run-event contract.
+ *
+ * Pi emits more than the platform is allowed to keep. Hidden model reasoning in
+ * particular must never reach the database or the browser — the design forbids
+ * storing it, and a leak would be invisible until it appeared in someone's
+ * transcript. Rather than filtering a blocklist, this normalizer allows only the
+ * event shapes it understands, so a new upstream event type is dropped by default.
+ *
+ * It also owns the monotonic `seq` that makes SSE resumption exact.
+ */
+export class EventNormalizer {
+	private seq = 0;
+	private readonly runId: string;
+	private readonly sessionId: string;
+	private readonly now: () => string;
+
+	constructor(options: NormalizerOptions) {
+		this.runId = options.runId;
+		this.sessionId = options.sessionId;
+		this.now = options.now;
+	}
+
+	get nextSeq(): number {
+		return this.seq;
+	}
+
+	runStart(): WikiRunEvent {
+		return this.stamp({ type: "run_start", sessionId: this.sessionId });
+	}
+
+	queueUpdate(position: number): WikiRunEvent {
+		return this.stamp({ type: "queue_update", position });
+	}
+
+	citation(citation: EvidenceCitation): WikiRunEvent {
+		return this.stamp({ type: "citation", citation });
+	}
+
+	unresolved(reason: string, missingEvidence: readonly string[]): WikiRunEvent {
+		return this.stamp({ type: "unresolved", reason, missingEvidence });
+	}
+
+	runError(error: ToolError): WikiRunEvent {
+		return this.stamp({ type: "run_error", error });
+	}
+
+	runEnd(outcome: RunOutcome, usage: RunUsage = EMPTY_RUN_USAGE): WikiRunEvent {
+		return this.stamp({ type: "run_end", outcome, usage });
+	}
+
+	/**
+	 * Translates one Pi session event, or returns nothing when the event carries
+	 * something the platform does not persist.
+	 */
+	fromAgentEvent(event: unknown): WikiRunEvent | undefined {
+		if (typeof event !== "object" || event === null) {
+			return undefined;
+		}
+		const candidate = event as Record<string, unknown>;
+
+		switch (candidate.type) {
+			case "message_update":
+				return this.fromMessageUpdate(candidate);
+			case "message_end":
+				return this.stamp({ type: "message_end", messageId: asString(candidate.messageId) ?? "" });
+			case "tool_execution_start":
+				return this.stamp({
+					type: "tool_start",
+					toolCallId: asString(candidate.toolCallId) ?? "",
+					tool: asString(candidate.toolName) ?? "",
+					argsSummary: summarizeArgs(candidate.args),
+				});
+			case "tool_execution_end":
+				return this.stamp({
+					type: "tool_end",
+					toolCallId: asString(candidate.toolCallId) ?? "",
+					tool: asString(candidate.toolName) ?? "",
+					ok: candidate.isError !== true,
+					durationMs: typeof candidate.durationMs === "number" ? candidate.durationMs : 0,
+					truncated: candidate.truncated === true,
+				});
+			default:
+				// agent_start, turn_start, thinking deltas, compaction, provider
+				// internals: nothing the user or the audit log needs.
+				return undefined;
+		}
+	}
+
+	private fromMessageUpdate(candidate: Record<string, unknown>): WikiRunEvent | undefined {
+		const inner = candidate.assistantMessageEvent;
+		if (typeof inner !== "object" || inner === null) {
+			return undefined;
+		}
+		const message = inner as Record<string, unknown>;
+		// Only visible text is forwarded. `thinking_delta` and friends stop here.
+		if (message.type !== "text_delta" || typeof message.delta !== "string") {
+			return undefined;
+		}
+		return this.stamp({ type: "text_delta", delta: message.delta });
+	}
+
+	private stamp(partial: Record<string, unknown>): WikiRunEvent {
+		const event = { ...partial, runId: this.runId, seq: this.seq, at: this.now() } as WikiRunEvent;
+		this.seq += 1;
+		return event;
+	}
+}
+
+function asString(value: unknown): string | undefined {
+	return typeof value === "string" ? value : undefined;
+}
+
+/** A short, redacted rendering of tool arguments for the trace and the UI. */
+export function summarizeArgs(args: unknown, maxLength = 160): string {
+	if (typeof args !== "object" || args === null) {
+		return "";
+	}
+	const parts: string[] = [];
+	for (const [key, value] of Object.entries(args as Record<string, unknown>)) {
+		const rendered = typeof value === "string" ? `"${value}"` : JSON.stringify(value);
+		parts.push(`${key}=${rendered}`);
+	}
+	const joined = parts.join(", ");
+	return joined.length <= maxLength ? joined : `${joined.slice(0, maxLength - 1)}…`;
+}

@@ -1,0 +1,130 @@
+import { isWikiRunEvent } from "@wiki-platform/contracts";
+import { describe, expect, it } from "vitest";
+import { EventNormalizer, summarizeArgs } from "../src/event-normalizer.js";
+
+function normalizer() {
+	return new EventNormalizer({ runId: "run-1", sessionId: "session-1", now: () => "2026-07-25T00:00:00.000Z" });
+}
+
+describe("sequence numbers", () => {
+	it("are monotonic across every emitted event, which is what SSE resumption relies on", () => {
+		const events = normalizerSequence();
+		expect(events.map((event) => event.seq)).toEqual([0, 1, 2, 3]);
+	});
+
+	it("are not consumed by an event that is dropped", () => {
+		const subject = normalizer();
+		subject.runStart();
+		expect(subject.fromAgentEvent({ type: "turn_start" })).toBeUndefined();
+		expect(subject.runEnd("completed").seq).toBe(1);
+	});
+});
+
+describe("what reaches the browser", () => {
+	it("forwards visible assistant text", () => {
+		const event = normalizer().fromAgentEvent({
+			type: "message_update",
+			assistantMessageEvent: { type: "text_delta", delta: "Hello" },
+		});
+		expect(event).toMatchObject({ type: "text_delta", delta: "Hello" });
+	});
+
+	it("drops hidden model reasoning", () => {
+		expect(
+			normalizer().fromAgentEvent({
+				type: "message_update",
+				assistantMessageEvent: { type: "thinking_delta", delta: "secret" },
+			}),
+		).toBeUndefined();
+	});
+
+	it("drops provider and lifecycle internals", () => {
+		const subject = normalizer();
+		for (const type of [
+			"agent_start",
+			"agent_end",
+			"turn_start",
+			"turn_end",
+			"compaction_start",
+			"auto_retry_start",
+			"session_info_changed",
+		]) {
+			expect(subject.fromAgentEvent({ type })).toBeUndefined();
+		}
+	});
+
+	it("drops an unrecognised upstream event rather than forwarding it blind", () => {
+		expect(normalizer().fromAgentEvent({ type: "some_future_pi_event", payload: { secret: true } })).toBeUndefined();
+	});
+
+	it("ignores malformed input", () => {
+		const subject = normalizer();
+		expect(subject.fromAgentEvent(undefined)).toBeUndefined();
+		expect(subject.fromAgentEvent("string")).toBeUndefined();
+		expect(subject.fromAgentEvent({ type: "message_update" })).toBeUndefined();
+	});
+
+	it("translates tool execution boundaries", () => {
+		const subject = normalizer();
+		const start = subject.fromAgentEvent({
+			type: "tool_execution_start",
+			toolCallId: "c1",
+			toolName: "search_evidence",
+			args: { query: "ADC" },
+		});
+		expect(start).toMatchObject({
+			type: "tool_start",
+			toolCallId: "c1",
+			tool: "search_evidence",
+			argsSummary: 'query="ADC"',
+		});
+
+		const end = subject.fromAgentEvent({
+			type: "tool_execution_end",
+			toolCallId: "c1",
+			toolName: "search_evidence",
+			durationMs: 42,
+		});
+		expect(end).toMatchObject({ type: "tool_end", ok: true, durationMs: 42 });
+	});
+
+	it("marks a failed tool execution", () => {
+		const event = normalizer().fromAgentEvent({
+			type: "tool_execution_end",
+			toolCallId: "c1",
+			toolName: "x",
+			isError: true,
+		});
+		expect(event).toMatchObject({ type: "tool_end", ok: false });
+	});
+
+	it("produces events that satisfy the platform contract", () => {
+		expect(normalizerSequence().every(isWikiRunEvent)).toBe(true);
+	});
+});
+
+describe("summarizeArgs", () => {
+	it("renders arguments compactly", () => {
+		expect(summarizeArgs({ query: "ADC", limit: 5 })).toBe('query="ADC", limit=5');
+	});
+
+	it("clips a long argument list", () => {
+		const summary = summarizeArgs({ query: "x".repeat(500) }, 40);
+		expect(summary).toHaveLength(40);
+		expect(summary.endsWith("…")).toBe(true);
+	});
+
+	it("tolerates a non-object", () => {
+		expect(summarizeArgs(undefined)).toBe("");
+	});
+});
+
+function normalizerSequence() {
+	const subject = normalizer();
+	return [
+		subject.runStart(),
+		subject.fromAgentEvent({ type: "tool_execution_start", toolCallId: "c1", toolName: "search_wiki", args: {} }),
+		subject.fromAgentEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "hi" } }),
+		subject.runEnd("completed"),
+	].filter((event) => event !== undefined);
+}
