@@ -1,26 +1,69 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { AuthConfig } from "./config.js";
 import type { ApiRequestContext } from "./http.js";
 import { unauthorized } from "./http.js";
 
-/** Header the browser client sends. Phase 2 replaces this with a session cookie. */
+/** Header the browser client sends. */
 export const ACCESS_TOKEN_HEADER = "x-wiki-token";
 
 /**
- * Phase 1 authentication: one invited user, one shared token.
+ * Verifies a Barbot agent JWT offline (HS256, shared secret).
  *
- * Small on purpose. What matters now is that *every* API route runs behind it and
- * that `context.userId` is the only way a handler learns who is asking — so when
- * Phase 2 swaps in real sessions and memberships, the routes do not change.
- *
- * Comparison is constant-time: a token check that leaks its prefix through timing
- * is not a token check.
+ * Returns `{ userId }` or null. No network round-trip — the platform and the
+ * executor share a secret, and the JWT carries the user identity as `sub`.
+ * Ported from `sdk/barbot-agent-sdk.mjs` in the Barbot repo.
  */
-export function authenticate(context: ApiRequestContext, expectedToken: string, userId: string): void {
+export function verifyBarbotToken(token: string, secret: string): { userId: string } | null {
+	if (!token || !secret) return null;
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	const [header, payload, signature] = parts as [string, string, string];
+	const expected = createHmac("sha256", secret).update(`${header}.${payload}`).digest();
+	let actual: Buffer;
+	try {
+		actual = Buffer.from(signature, "base64url");
+	} catch {
+		return null;
+	}
+	if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return null;
+	try {
+		const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Record<string, unknown>;
+		if (claims.iss !== "barbot" || claims.scope !== "agent" || typeof claims.sub !== "string") return null;
+		if (typeof claims.exp !== "number" || claims.exp < Math.floor(Date.now() / 1000)) return null;
+		return { userId: claims.sub };
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Authenticates the request and sets `context.userId`.
+ *
+ * In "token" mode (Phase 1) a single shared token is compared in constant time.
+ * In "barbot" mode (Phase 2) the bearer is verified as a Barbot HS256 JWT; the
+ * userId comes from the JWT's `sub` claim, no round-trip to the platform needed.
+ *
+ * `context.userId` is the ONLY channel downstream handlers use for identity:
+ * every store query carries it in a WHERE clause, so a forgotten check cannot
+ * become a data leak.
+ */
+export function authenticate(context: ApiRequestContext, auth: AuthConfig): void {
 	const presented = readToken(context);
-	if (!presented || !constantTimeEquals(presented, expectedToken)) {
+	if (!presented) {
 		throw unauthorized("A valid access token is required");
 	}
-	context.userId = userId;
+	if (auth.mode === "token") {
+		if (!constantTimeEquals(presented, auth.expectedToken)) {
+			throw unauthorized("A valid access token is required");
+		}
+		context.userId = auth.userId;
+	} else {
+		const claims = verifyBarbotToken(presented, auth.jwtSecret);
+		if (!claims) {
+			throw unauthorized("A valid Barbot agent token is required");
+		}
+		context.userId = claims.userId;
+	}
 }
 
 function readToken(context: ApiRequestContext): string | undefined {

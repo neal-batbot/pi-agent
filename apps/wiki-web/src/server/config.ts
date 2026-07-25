@@ -1,5 +1,16 @@
 import path from "node:path";
 
+/**
+ * How the platform authenticates incoming requests.
+ *
+ * "token" — Phase 1: one shared token, one hard-coded user.
+ * "barbot" — Phase 2: offline HS256 JWT issued by the Barbot platform;
+ *             `userId` comes from the JWT's `sub` claim, no round-trip required.
+ */
+export type AuthConfig =
+	| { readonly mode: "token"; readonly expectedToken: string; readonly userId: string }
+	| { readonly mode: "barbot"; readonly jwtSecret: string };
+
 export interface PlatformConfig {
 	readonly host: string;
 	readonly port: number;
@@ -17,10 +28,8 @@ export interface PlatformConfig {
 		readonly spawn: boolean;
 		readonly pythonBin: string;
 	};
-	/** Phase 1 single-user token. Phase 2 replaces this with real sessions. */
-	readonly accessToken: string;
+	readonly auth: AuthConfig;
 	readonly knowledgeSpaceId: string;
-	readonly userId: string;
 }
 
 export class ConfigError extends Error {
@@ -47,6 +56,18 @@ function required(env: NodeJS.ProcessEnv, key: string, hint: string): string {
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig {
 	const dataDir = path.resolve(env.WIKI_DATA_DIR ?? path.join(process.cwd(), ".wiki-data"));
+	const authMode = env.WIKI_AUTH_MODE === "barbot" ? "barbot" : "token";
+	const auth: AuthConfig =
+		authMode === "barbot"
+			? {
+					mode: "barbot",
+					jwtSecret: required(env, "WIKI_JWT_SECRET", "Shared HS256 secret with the Barbot platform."),
+				}
+			: {
+					mode: "token",
+					expectedToken: required(env, "WIKI_ACCESS_TOKEN", "Phase 1 single-user login token."),
+					userId: env.WIKI_USER_ID ?? "0199a000-0000-7000-8000-000000000002",
+				};
 	return {
 		host: env.WIKI_HOST ?? "127.0.0.1",
 		port: Number.parseInt(env.WIKI_PORT ?? "8604", 10),
@@ -61,9 +82,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig
 			spawn: env.WIKI_RETRIEVAL_SPAWN !== "false",
 			pythonBin: env.WIKI_PYTHON_BIN ?? "python3",
 		},
-		accessToken: required(env, "WIKI_ACCESS_TOKEN", "This is the Phase 1 single-user login token."),
+		auth,
 		knowledgeSpaceId: env.WIKI_SPACE_ID ?? "0199a000-0000-7000-8000-000000000001",
-		userId: env.WIKI_USER_ID ?? "0199a000-0000-7000-8000-000000000002",
 	};
 }
 

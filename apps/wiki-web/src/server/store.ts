@@ -44,6 +44,33 @@ export class PlatformStore {
 		private readonly knowledgeSpaceId: string,
 	) {}
 
+	// -- identity ---------------------------------------------------------------
+
+	/**
+	 * Upserts a Barbot-sourced user on first sight.
+	 *
+	 * Barbot is the source of truth for identity; this table is a local index that
+	 * makes foreign keys work. We never mirror emails or display names — a synthetic
+	 * placeholder (`barbot:{id}`) satisfies the NOT NULL constraint while making the
+	 * origin obvious. A membership in the default Knowledge Space is created at the
+	 * same time so the user can read sessions without a separate provisioning step.
+	 */
+	async ensureUser(barbotUserId: string): Promise<void> {
+		const at = nowIso();
+		await this.db.transaction(async (tx) => {
+			await tx.execute(
+				`INSERT INTO users (id, email, display_name, status, created_at) VALUES ($1, $2, 'Barbot User', 'active', $3)
+				 ON CONFLICT (id) DO NOTHING`,
+				[barbotUserId, `barbot:${barbotUserId}`, at],
+			);
+			await tx.execute(
+				`INSERT INTO memberships (id, knowledge_space_id, user_id, role, created_at) VALUES ($1, $2, $3, 'member', $4)
+				 ON CONFLICT (knowledge_space_id, user_id) DO NOTHING`,
+				[newId(), this.knowledgeSpaceId, barbotUserId, at],
+			);
+		});
+	}
+
 	// -- sessions ---------------------------------------------------------------
 
 	async createSession(input: {

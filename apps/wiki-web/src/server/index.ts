@@ -59,6 +59,10 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	};
 	const routes = allRoutes(deps);
 
+	// In Barbot mode, users are upserted the first time they authenticate.
+	// An in-memory Set avoids a DB round-trip on every subsequent request.
+	const seenUsers = new Set<string>();
+
 	const server = createServer((request, response) => {
 		const context = createRequestContext(request, response, `http://${config.host}:${config.port}`);
 
@@ -70,7 +74,11 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 				}
 				// Authentication runs before routing, so no handler can be reached
 				// anonymously by being added without a check.
-				authenticate(context, config.accessToken, config.userId);
+				authenticate(context, config.auth);
+				if (config.auth.mode === "barbot" && context.userId && !seenUsers.has(context.userId)) {
+					await store.ensureUser(context.userId);
+					seenUsers.add(context.userId);
+				}
 				for (const route of routes) {
 					if (await route(context)) {
 						return;
@@ -108,8 +116,12 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 }
 
 /**
- * Phase 1 has one organization, one Knowledge Space and one invited user, created
- * on first boot so that foreign keys hold and Phase 2 has real rows to grow from.
+ * Seeds the organization and Knowledge Space on first boot.
+ *
+ * In "token" mode (Phase 1) a single hard-coded owner user is also created so
+ * foreign keys hold from the first request. In "barbot" mode users are Barbot
+ * identities: they are upserted per-request on first sight, so no pre-seeded user
+ * is needed here.
  */
 async function ensureSpaceAndUser(database: SqliteDriver, config: PlatformConfig): Promise<void> {
 	const at = new Date().toISOString();
@@ -122,28 +134,31 @@ async function ensureSpaceAndUser(database: SqliteDriver, config: PlatformConfig
 				at,
 			]);
 		}
-		if (!(await tx.queryOne("SELECT id FROM users WHERE id = $1", [config.userId]))) {
-			await tx.execute(
-				"INSERT INTO users (id, email, display_name, status, created_at) VALUES ($1, $2, $3, 'active', $4)",
-				[config.userId, "owner@localhost", "Owner", at],
-			);
-		}
 		if (!(await tx.queryOne("SELECT id FROM knowledge_spaces WHERE id = $1", [config.knowledgeSpaceId]))) {
 			await tx.execute(
 				"INSERT INTO knowledge_spaces (id, organization_id, name, description, created_at) VALUES ($1, $2, $3, $4, $5)",
 				[config.knowledgeSpaceId, organizationId, "NOVOSENSE MCU / DSP", "First Knowledge Space", at],
 			);
 		}
-		if (
-			!(await tx.queryOne("SELECT id FROM memberships WHERE knowledge_space_id = $1 AND user_id = $2", [
-				config.knowledgeSpaceId,
-				config.userId,
-			]))
-		) {
-			await tx.execute(
-				"INSERT INTO memberships (id, knowledge_space_id, user_id, role, created_at) VALUES ($1, $2, $3, 'owner', $4)",
-				["0199a000-0000-7000-8000-000000000003", config.knowledgeSpaceId, config.userId, at],
-			);
+		if (config.auth.mode === "token") {
+			const { userId } = config.auth;
+			if (!(await tx.queryOne("SELECT id FROM users WHERE id = $1", [userId]))) {
+				await tx.execute(
+					"INSERT INTO users (id, email, display_name, status, created_at) VALUES ($1, $2, $3, 'active', $4)",
+					[userId, "owner@localhost", "Owner", at],
+				);
+			}
+			if (
+				!(await tx.queryOne("SELECT id FROM memberships WHERE knowledge_space_id = $1 AND user_id = $2", [
+					config.knowledgeSpaceId,
+					userId,
+				]))
+			) {
+				await tx.execute(
+					"INSERT INTO memberships (id, knowledge_space_id, user_id, role, created_at) VALUES ($1, $2, $3, 'owner', $4)",
+					["0199a000-0000-7000-8000-000000000003", config.knowledgeSpaceId, userId, at],
+				);
+			}
 		}
 	});
 }
