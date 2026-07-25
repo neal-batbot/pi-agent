@@ -1,0 +1,34 @@
+{
+	"name": "@wiki-platform/contracts",
+	"version": "0.1.0",
+	"description": "Frozen platform contracts for the LLM Wiki Platform: domain packs, target context, evidence, tools, run events, maintenance signals and proposals",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
+		"test": "vitest --run"
+	},
+	"dependencies": {
+		"typebox": "^1.1.24"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.2",
+		"vitest": "^4.0.15"
+	},
+	"engines": {
+		"node": ">=20.0.0"
+	}
+}
