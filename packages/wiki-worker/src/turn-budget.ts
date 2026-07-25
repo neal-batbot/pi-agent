@@ -1,11 +1,10 @@
-/** Wall-clock a single turn may occupy, from the design's launch safeguards. */
-export const DEFAULT_TURN_DEADLINE_MS = 120_000;
+import {
+	DEFAULT_OUTPUT_BUDGET_BYTES,
+	DEFAULT_TOOL_CALL_BUDGET,
+	DEFAULT_TURN_DEADLINE_MS,
+} from "@wiki-platform/contracts";
 
-/** Tool calls a single turn may make. */
-export const DEFAULT_TOOL_CALL_BUDGET = 12;
-
-/** Bytes of tool output a single turn may push into the model context. */
-export const DEFAULT_OUTPUT_BUDGET_BYTES = 256 * 1024;
+export { DEFAULT_OUTPUT_BUDGET_BYTES, DEFAULT_TOOL_CALL_BUDGET, DEFAULT_TURN_DEADLINE_MS };
 
 export interface TurnBudgetOptions {
 	readonly deadlineMs?: number;

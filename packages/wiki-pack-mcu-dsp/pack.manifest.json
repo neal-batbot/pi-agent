@@ -95,13 +95,102 @@
 	],
 	"wikiPageTemplates": [
 		{
+			"id": "overview",
+			"label": "Overview page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources"
+			]
+		},
+		{
+			"id": "index",
+			"label": "Index page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Pages",
+				"Sources"
+			]
+		},
+		{
+			"id": "log",
+			"label": "Publication log",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Entries",
+				"Sources"
+			]
+		},
+		{
+			"id": "glossary",
+			"label": "Glossary page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Terms",
+				"Sources"
+			]
+		},
+		{
+			"id": "family",
+			"label": "Family page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt",
+				"target"
+			],
+			"requiredSections": [
+				"Overview",
+				"Models",
+				"Sources",
+				"Open questions"
+			]
+		},
+		{
 			"id": "model",
 			"label": "Model page",
 			"requiredFrontmatter": [
 				"pageId",
+				"title",
 				"template",
-				"target",
-				"corpusRevision"
+				"corpusRevision",
+				"sources",
+				"updatedAt",
+				"target"
 			],
 			"requiredSections": [
 				"Overview",
@@ -114,12 +203,48 @@
 			"label": "Peripheral page",
 			"requiredFrontmatter": [
 				"pageId",
+				"title",
 				"template",
-				"corpusRevision"
+				"corpusRevision",
+				"sources",
+				"updatedAt"
 			],
 			"requiredSections": [
 				"Overview",
 				"Registers",
+				"Sources"
+			]
+		},
+		{
+			"id": "concept",
+			"label": "Concept page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources"
+			]
+		},
+		{
+			"id": "open-questions",
+			"label": "Open questions register",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Questions",
 				"Sources"
 			]
 		}

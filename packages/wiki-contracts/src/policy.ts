@@ -1,6 +1,15 @@
 import { MAX_EVIDENCE_LINES } from "./evidence.js";
 import { isKnowledgeToolName, type KnowledgeToolName, type ToolError } from "./tools.js";
 
+/** Wall-clock a single turn may occupy. */
+export const DEFAULT_TURN_DEADLINE_MS = 120_000;
+
+/** Tool calls a single turn may make. */
+export const DEFAULT_TOOL_CALL_BUDGET = 12;
+
+/** Bytes of tool output a single turn may push into the model context. */
+export const DEFAULT_OUTPUT_BUDGET_BYTES = 256 * 1024;
+
 /** Largest `limit` any search tool may request in one call. */
 export const MAX_SEARCH_LIMIT = 20;
 
