@@ -44,3 +44,6 @@ plans/
 .pi/hf-sessions/
 .pi/hf-sessions-backup/
 collect.sh
+
+# wiki-web client build output
+apps/wiki-web/dist/
