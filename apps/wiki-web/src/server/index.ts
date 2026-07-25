@@ -1,0 +1,156 @@
+import { mkdirSync } from "node:fs";
+import { createServer } from "node:http";
+import { migrate, SqliteDriver } from "@wiki-platform/db";
+import { PACK_ID, PACK_VERSION, seedWikiRepository } from "@wiki-platform/pack-mcu-dsp";
+import { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
+import { createModelGateway, modelGatewayFromEnv } from "@wiki-platform/worker";
+import { AgentHost } from "./agent-host.js";
+import { authenticate } from "./auth.js";
+import { loadConfig, type PlatformConfig } from "./config.js";
+import { createRequestContext, notFound, sendError } from "./http.js";
+import { startRetrieval } from "./retrieval-supervisor.js";
+import { allRoutes, type RouteDeps } from "./routes.js";
+import { RunEventBus } from "./sse.js";
+import { serveStatic } from "./static-assets.js";
+import { PlatformStore } from "./store.js";
+
+export async function bootstrap(config: PlatformConfig = loadConfig()) {
+	mkdirSync(config.dataDir, { recursive: true });
+
+	const database = new SqliteDriver({ location: config.databaseFile });
+	await migrate(database);
+	await ensureSpaceAndUser(database, config);
+
+	const retrieval = await startRetrieval(config);
+
+	// Seeding is idempotent and refuses to touch an existing repository, so a
+	// restart never rewrites publication history.
+	const seed = seedWikiRepository(config.wikiRepositoryPath);
+	const wikiStore = new GitWikiStore({ repositoryPath: seed.repositoryPath });
+	const wikiIndex = new WikiIndex();
+	await wikiIndex.rebuildFrom(wikiStore);
+
+	const store = new PlatformStore(database, config.knowledgeSpaceId);
+	const bus = new RunEventBus();
+	const gateway = createModelGateway(modelGatewayFromEnv());
+
+	const host = new AgentHost({
+		store,
+		bus,
+		gateway,
+		retrieval: retrieval.client,
+		wiki: {
+			search: (query, limit) => wikiIndex.search(query, limit),
+			readPage: (pageId, revision) => wikiStore.readPage(pageId, revision),
+		},
+		corpusRevision: retrieval.corpusRevision,
+		knowledgeSpaceId: config.knowledgeSpaceId,
+	});
+
+	const deps: RouteDeps = {
+		store,
+		host,
+		bus,
+		wikiStore,
+		wikiIndex,
+		retrieval: retrieval.client,
+		corpusRevision: retrieval.corpusRevision,
+		knowledgeSpaceId: config.knowledgeSpaceId,
+	};
+	const routes = allRoutes(deps);
+
+	const server = createServer((request, response) => {
+		const context = createRequestContext(request, response, `http://${config.host}:${config.port}`);
+
+		void (async () => {
+			try {
+				if (context.segments[0] !== "api") {
+					await serveStatic(context);
+					return;
+				}
+				// Authentication runs before routing, so no handler can be reached
+				// anonymously by being added without a check.
+				authenticate(context, config.accessToken, config.userId);
+				for (const route of routes) {
+					if (await route(context)) {
+						return;
+					}
+				}
+				notFound(response);
+			} catch (error) {
+				if (!response.headersSent) {
+					sendError(response, error);
+				} else {
+					response.end();
+				}
+			}
+		})();
+	});
+
+	server.listen(config.port, config.host, () => {
+		process.stdout.write(
+			`wiki-platform listening on http://${config.host}:${config.port}\n` +
+				`  corpus revision: ${retrieval.corpusRevision}\n` +
+				`  domain pack:     ${PACK_ID}@${PACK_VERSION}\n` +
+				`  wiki:            ${seed.repositoryPath} (${seed.pages} pages, ${seed.created ? "seeded" : "existing"})\n`,
+		);
+	});
+
+	const shutdown = () => {
+		server.close();
+		retrieval.stop();
+		void database.close();
+	};
+	process.once("SIGINT", shutdown);
+	process.once("SIGTERM", shutdown);
+
+	return { server, deps, shutdown };
+}
+
+/**
+ * Phase 1 has one organization, one Knowledge Space and one invited user, created
+ * on first boot so that foreign keys hold and Phase 2 has real rows to grow from.
+ */
+async function ensureSpaceAndUser(database: SqliteDriver, config: PlatformConfig): Promise<void> {
+	const at = new Date().toISOString();
+	const organizationId = "0199a000-0000-7000-8000-000000000000";
+	await database.transaction(async (tx) => {
+		if (!(await tx.queryOne("SELECT id FROM organizations WHERE id = $1", [organizationId]))) {
+			await tx.execute("INSERT INTO organizations (id, name, created_at) VALUES ($1, $2, $3)", [
+				organizationId,
+				"Default organization",
+				at,
+			]);
+		}
+		if (!(await tx.queryOne("SELECT id FROM users WHERE id = $1", [config.userId]))) {
+			await tx.execute(
+				"INSERT INTO users (id, email, display_name, status, created_at) VALUES ($1, $2, $3, 'active', $4)",
+				[config.userId, "owner@localhost", "Owner", at],
+			);
+		}
+		if (!(await tx.queryOne("SELECT id FROM knowledge_spaces WHERE id = $1", [config.knowledgeSpaceId]))) {
+			await tx.execute(
+				"INSERT INTO knowledge_spaces (id, organization_id, name, description, created_at) VALUES ($1, $2, $3, $4, $5)",
+				[config.knowledgeSpaceId, organizationId, "NOVOSENSE MCU / DSP", "First Knowledge Space", at],
+			);
+		}
+		if (
+			!(await tx.queryOne("SELECT id FROM memberships WHERE knowledge_space_id = $1 AND user_id = $2", [
+				config.knowledgeSpaceId,
+				config.userId,
+			]))
+		) {
+			await tx.execute(
+				"INSERT INTO memberships (id, knowledge_space_id, user_id, role, created_at) VALUES ($1, $2, $3, 'owner', $4)",
+				["0199a000-0000-7000-8000-000000000003", config.knowledgeSpaceId, config.userId, at],
+			);
+		}
+	});
+}
+
+if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split("/").pop() ?? "")) {
+	bootstrap().catch((error) => {
+		process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
+		process.exit(1);
+	});
+}
