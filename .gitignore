@@ -9,6 +9,11 @@ packages/*/dist-chrome/
 packages/*/dist-firefox/
 *.cpuprofile
 
+# Python bytecode (wiki-retrieval-service)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
 # Environment
 .env
 
