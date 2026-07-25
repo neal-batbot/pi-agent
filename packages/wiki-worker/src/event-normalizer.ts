@@ -20,6 +20,7 @@ export interface NormalizerOptions {
  */
 export class EventNormalizer {
 	private seq = 0;
+	private sawProviderError = false;
 	private readonly runId: string;
 	private readonly sessionId: string;
 	private readonly now: () => string;
@@ -72,7 +73,7 @@ export class EventNormalizer {
 			case "message_update":
 				return this.fromMessageUpdate(candidate);
 			case "message_end":
-				return this.stamp({ type: "message_end", messageId: asString(candidate.messageId) ?? "" });
+				return this.fromMessageEnd(candidate);
 			case "tool_execution_start":
 				return this.stamp({
 					type: "tool_start",
@@ -94,6 +95,36 @@ export class EventNormalizer {
 				// internals: nothing the user or the audit log needs.
 				return undefined;
 		}
+	}
+
+	/**
+	 * A provider failure does not throw — Pi records it on the assistant message as
+	 * `stopReason: "error"` and finishes the turn normally. Left unexamined, the run
+	 * would be reported as completed with an empty answer, which is exactly the
+	 * shape of failure this platform exists to prevent: a turn that looks fine and
+	 * says nothing. So the error is lifted out into a first-class `run_error`.
+	 */
+	private fromMessageEnd(candidate: Record<string, unknown>): WikiRunEvent | undefined {
+		const message = candidate.message;
+		if (typeof message === "object" && message !== null) {
+			const assistant = message as Record<string, unknown>;
+			if (assistant.stopReason === "error") {
+				this.sawProviderError = true;
+				return this.stamp({
+					type: "run_error",
+					error: {
+						code: "RETRIEVAL_UNAVAILABLE",
+						message: asString(assistant.errorMessage) ?? "The model provider rejected the request",
+					},
+				});
+			}
+		}
+		return this.stamp({ type: "message_end", messageId: asString(candidate.messageId) ?? "" });
+	}
+
+	/** True when this run hit a provider error, so the outcome cannot be "completed". */
+	get hadProviderError(): boolean {
+		return this.sawProviderError;
 	}
 
 	private fromMessageUpdate(candidate: Record<string, unknown>): WikiRunEvent | undefined {

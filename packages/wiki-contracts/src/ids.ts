@@ -1,5 +1,6 @@
-import { randomBytes } from "node:crypto";
-
+// Web Crypto rather than `node:crypto`: the contracts package is imported by the
+// browser client too, and a bare `node:` import makes the bundle unbuildable.
+// `globalThis.crypto` is standard in Node 19+ and in every supported browser.
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 /**
@@ -10,7 +11,8 @@ const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}
  * chronological ordering survive without a separate sort column.
  */
 export function newId(now: number = Date.now()): string {
-	const bytes = randomBytes(16);
+	const bytes = new Uint8Array(16);
+	globalThis.crypto.getRandomValues(bytes);
 	const timestamp = BigInt(now);
 	bytes[0] = Number((timestamp >> 40n) & 0xffn);
 	bytes[1] = Number((timestamp >> 32n) & 0xffn);
@@ -20,7 +22,7 @@ export function newId(now: number = Date.now()): string {
 	bytes[5] = Number(timestamp & 0xffn);
 	bytes[6] = (bytes[6] & 0x0f) | 0x70;
 	bytes[8] = (bytes[8] & 0x3f) | 0x80;
-	const hex = bytes.toString("hex");
+	const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 

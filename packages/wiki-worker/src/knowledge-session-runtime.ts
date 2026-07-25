@@ -193,14 +193,17 @@ export class KnowledgeSessionRuntime {
 
 		try {
 			await session.prompt(text);
-			const outcome = this.budget.outputExhausted()
-				? "budget_exceeded"
-				: this.budget.expired()
-					? "aborted"
-					: "completed";
-			this.emit(
-				this.requireNormalizer().runEnd(outcome === "budget_exceeded" ? "budget_exceeded" : outcome, this.usage()),
-			);
+			// A provider failure does not throw: Pi records it on the assistant message
+			// and finishes the turn. Without this check the run would be reported as
+			// completed with an empty answer — a turn that looks fine and says nothing.
+			const outcome = this.requireNormalizer().hadProviderError
+				? "error"
+				: this.budget.outputExhausted()
+					? "budget_exceeded"
+					: this.budget.expired()
+						? "aborted"
+						: "completed";
+			this.emit(this.requireNormalizer().runEnd(outcome, this.usage()));
 			return { outcome, citations: this.citationsThisRun };
 		} catch (error) {
 			this.emit(

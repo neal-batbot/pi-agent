@@ -128,3 +128,37 @@ function normalizerSequence() {
 		subject.runEnd("completed"),
 	].filter((event) => event !== undefined);
 }
+
+describe("provider failures", () => {
+	it("lifts a failed assistant message into a run error, not a quiet message_end", () => {
+		const subject = normalizer();
+		const event = subject.fromAgentEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "error", errorMessage: "401 invalid x-api-key" },
+		});
+		expect(event).toMatchObject({
+			type: "run_error",
+			error: { code: "RETRIEVAL_UNAVAILABLE", message: "401 invalid x-api-key" },
+		});
+		expect(subject.hadProviderError).toBe(true);
+	});
+
+	it("supplies a message when the provider gave none", () => {
+		const event = normalizer().fromAgentEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "error" },
+		});
+		expect(event).toMatchObject({ type: "run_error" });
+	});
+
+	it("leaves a normal message_end alone", () => {
+		const subject = normalizer();
+		const event = subject.fromAgentEvent({
+			type: "message_end",
+			messageId: "m1",
+			message: { role: "assistant", stopReason: "stop" },
+		});
+		expect(event).toMatchObject({ type: "message_end", messageId: "m1" });
+		expect(subject.hadProviderError).toBe(false);
+	});
+});
