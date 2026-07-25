@@ -16,6 +16,8 @@ export interface ModelGatewayConfig {
 	readonly apiKey: string;
 	readonly contextWindow?: number;
 	readonly maxTokens?: number;
+	/** $/million tokens, for usage accounting and the budget breaker. */
+	readonly cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
 export interface ModelGateway {
@@ -58,9 +60,15 @@ export function createModelGateway(config: ModelGatewayConfig): ModelGateway {
 				id: config.modelId,
 				name: config.modelLabel,
 				reasoning: false,
+				// `input` and `cost` are not optional in practice: the provider streamer
+				// reads `model.input` before it sends anything, and usage accounting
+				// reads `model.cost`. Omitting them fails at request time with a
+				// TypeError rather than at configuration time, so they are always set.
+				input: ["text"],
+				cost: config.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 				contextWindow: config.contextWindow ?? 200_000,
 				maxTokens: config.maxTokens ?? 8_192,
-			} as never,
+			},
 		],
 	});
 
@@ -79,6 +87,8 @@ export function modelGatewayFromEnv(env: NodeJS.ProcessEnv = process.env): Model
 		api: env.WIKI_MODEL_API ?? "anthropic-messages",
 		modelId: env.WIKI_MODEL_ID ?? "claude-sonnet-5",
 		modelLabel: env.WIKI_MODEL_LABEL ?? "Platform model",
+		contextWindow: env.WIKI_MODEL_CONTEXT_WINDOW ? Number.parseInt(env.WIKI_MODEL_CONTEXT_WINDOW, 10) : undefined,
+		maxTokens: env.WIKI_MODEL_MAX_TOKENS ? Number.parseInt(env.WIKI_MODEL_MAX_TOKENS, 10) : undefined,
 		apiKey,
 	};
 }

@@ -153,15 +153,59 @@ export class KnowledgeSessionRuntime {
 		}
 	}
 
+	/**
+	 * Installs the platform's tool gates *in front of* Pi's, without replacing them.
+	 *
+	 * `AgentSession` assigns `agent.beforeToolCall` and `agent.afterToolCall` itself
+	 * — that is how it bridges the extension `tool_call` and `tool_result` hooks.
+	 * Overwriting them silently disables every extension gate, including the Domain
+	 * Pack's own. So the existing handlers are captured and chained: the platform
+	 * policy decides first, and only a call it permits reaches the pack's gate.
+	 *
+	 * The budget is consumed here rather than in the pack, so it is charged exactly
+	 * once no matter how many gates a call passes through.
+	 */
 	private installPolicies(): void {
 		const session = this.requireSession();
 		const agent = session.agent as unknown as Record<string, unknown>;
-		agent.beforeToolCall = createToolPolicy({
+
+		const policy = createToolPolicy({
 			pinnedCorpusRevision: this.options.corpusRevision,
 			budget: this.budget,
-			onBlocked: (_tool, error) => this.emit(this.requireNormalizer().runError(error)),
+			// A refusal must be recorded, but a gate can fire before a run has started
+			// (or after it ended); refusing to block just because there is nowhere to
+			// log it would be exactly backwards.
+			onBlocked: (_tool, error) => {
+				if (this.normalizer) {
+					this.emit(this.normalizer.runError(error));
+				}
+			},
 		});
-		agent.afterToolCall = createOutputAccountant({ budget: this.budget });
+		const accountant = createOutputAccountant({ budget: this.budget });
+
+		const piBeforeToolCall = agent.beforeToolCall as
+			| ((context: unknown, signal?: unknown) => Promise<unknown>)
+			| undefined;
+		const piAfterToolCall = agent.afterToolCall as
+			| ((context: unknown, result?: unknown) => Promise<unknown>)
+			| undefined;
+
+		agent.beforeToolCall = async (context: never, signal?: never) => {
+			const verdict = await policy(context);
+			if (verdict) {
+				return verdict;
+			}
+			this.budget.consumeToolCall();
+			return piBeforeToolCall ? piBeforeToolCall(context, signal) : undefined;
+		};
+
+		agent.afterToolCall = async (context: never, result?: never) => {
+			const overBudget = await accountant(context, result ?? {});
+			if (overBudget) {
+				return overBudget;
+			}
+			return piAfterToolCall ? piAfterToolCall(context, result) : undefined;
+		};
 	}
 
 	/** Runs one user turn, streaming normalized events. */

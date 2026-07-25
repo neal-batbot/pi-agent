@@ -100,3 +100,46 @@ describe("the Model Gateway", () => {
 		expect(JSON.stringify(runtime.activeToolNames)).not.toContain("not-a-real-key");
 	});
 });
+
+describe("tool gate chaining", () => {
+	it("keeps Pi's own hook in place instead of replacing it", async () => {
+		const runtime = createRuntime();
+		await runtime.start();
+		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
+
+		// AgentSession installs its own beforeToolCall to bridge extension tool_call
+		// hooks. Overwriting it would silently disable every extension gate,
+		// including the Domain Pack's, so the platform must chain rather than assign.
+		expect(typeof agent.beforeToolCall).toBe("function");
+		const verdict = await (agent.beforeToolCall as (context: unknown) => Promise<{ block?: boolean } | undefined>)({
+			toolCall: { name: "bash" },
+			args: {},
+		});
+		expect(verdict?.block).toBe(true);
+	});
+
+	it("charges the tool-call budget exactly once per admitted call", async () => {
+		const runtime = createRuntime();
+		await runtime.start();
+		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
+		const budget = (runtime as unknown as { budget: { toolCallsUsed: number } }).budget;
+
+		const before = budget.toolCallsUsed;
+		await (agent.beforeToolCall as (context: unknown) => Promise<unknown>)({
+			toolCall: { name: "search_wiki" },
+			args: { query: "adc" },
+		});
+		expect(budget.toolCallsUsed).toBe(before + 1);
+	});
+
+	it("does not charge a blocked call", async () => {
+		const runtime = createRuntime();
+		await runtime.start();
+		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
+		const budget = (runtime as unknown as { budget: { toolCallsUsed: number } }).budget;
+
+		const before = budget.toolCallsUsed;
+		await (agent.beforeToolCall as (context: unknown) => Promise<unknown>)({ toolCall: { name: "bash" }, args: {} });
+		expect(budget.toolCallsUsed).toBe(before);
+	});
+});

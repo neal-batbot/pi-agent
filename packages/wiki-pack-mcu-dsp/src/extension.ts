@@ -25,9 +25,10 @@ export interface McuDspExtensionOptions {
  * identically whether Pi discovered it from disk as a package or the worker
  * injected it. There is no second plugin system.
  *
- * The `tool_call` gate is the inner of two identical checks — the worker installs
- * the same `evaluateToolCall` on `agent.beforeToolCall`. Two enforcement points
- * sharing one pure function means neither can drift from the other.
+ * The `tool_call` gate is the inner of two checks. The worker installs the same
+ * `evaluateToolCall` in front of it and chains through, so both fire and neither
+ * can drift — they share one pure function. This inner gate is also what protects
+ * a session that loads the pack through Pi directly, with no worker in front.
  */
 export function createMcuDspExtensionFactory(options: McuDspExtensionOptions) {
 	return (pi: ExtensionAPI): void => {
@@ -50,7 +51,8 @@ export function createMcuDspExtensionFactory(options: McuDspExtensionOptions) {
 				return { block: true, reason: `${verdict.error.code}: ${verdict.error.message}` };
 			}
 
-			options.budget.consume();
+			// The budget is charged by the worker gate, which every call passes
+			// through first. Charging again here would double-count.
 			return undefined;
 		});
 	};
