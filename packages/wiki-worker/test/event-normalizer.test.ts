@@ -162,3 +162,43 @@ describe("provider failures", () => {
 		expect(subject.hadProviderError).toBe(false);
 	});
 });
+
+describe("usage accounting", () => {
+	const usage = {
+		input: 1200,
+		output: 340,
+		cacheRead: 800,
+		cacheWrite: 0,
+		totalTokens: 2340,
+		cost: { total: 0.0042 },
+	};
+
+	it("reads the provider's own numbers rather than estimating", () => {
+		const subject = normalizer();
+		subject.fromAgentEvent({ type: "message_end", message: { role: "assistant", stopReason: "stop", usage } });
+		expect(subject.accumulatedUsage).toEqual({ inputTokens: 2000, outputTokens: 340, costUsd: 0.0042 });
+	});
+
+	it("sums across the several messages of a tool loop", () => {
+		const subject = normalizer();
+		subject.fromAgentEvent({ type: "message_end", message: { role: "assistant", stopReason: "toolUse", usage } });
+		subject.fromAgentEvent({ type: "message_end", message: { role: "assistant", stopReason: "stop", usage } });
+		expect(subject.accumulatedUsage.outputTokens).toBe(680);
+		expect(subject.accumulatedUsage.costUsd).toBeCloseTo(0.0084, 6);
+	});
+
+	it("still bills a turn that ended in a provider error", () => {
+		const subject = normalizer();
+		subject.fromAgentEvent({
+			type: "message_end",
+			message: { role: "assistant", stopReason: "error", errorMessage: "429", usage },
+		});
+		expect(subject.accumulatedUsage.inputTokens).toBe(2000);
+	});
+
+	it("tolerates a provider that reports no usage", () => {
+		const subject = normalizer();
+		subject.fromAgentEvent({ type: "message_end", message: { role: "assistant", stopReason: "stop" } });
+		expect(subject.accumulatedUsage).toEqual({ inputTokens: 0, outputTokens: 0, costUsd: 0 });
+	});
+});

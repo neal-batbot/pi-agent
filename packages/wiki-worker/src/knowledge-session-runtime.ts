@@ -301,10 +301,12 @@ export class KnowledgeSessionRuntime {
 	}
 
 	private usage() {
+		// Tokens and cost come from the provider via the normalizer; tool calls and
+		// wall clock from the budget. Nothing here is estimated, because quotas and
+		// billing are enforced against these numbers.
+		const reported = this.normalizer?.accumulatedUsage ?? { inputTokens: 0, outputTokens: 0, costUsd: 0 };
 		return {
-			inputTokens: 0,
-			outputTokens: 0,
-			costUsd: 0,
+			...reported,
 			toolCalls: this.budget.toolCallsUsed,
 			durationMs: this.budget.elapsedMs(),
 		};

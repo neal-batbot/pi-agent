@@ -21,6 +21,9 @@ export interface NormalizerOptions {
 export class EventNormalizer {
 	private seq = 0;
 	private sawProviderError = false;
+	private inputTokens = 0;
+	private outputTokens = 0;
+	private costUsd = 0;
 	private readonly runId: string;
 	private readonly sessionId: string;
 	private readonly now: () => string;
@@ -108,6 +111,7 @@ export class EventNormalizer {
 		const message = candidate.message;
 		if (typeof message === "object" && message !== null) {
 			const assistant = message as Record<string, unknown>;
+			this.accumulateUsage(assistant.usage);
 			if (assistant.stopReason === "error") {
 				this.sawProviderError = true;
 				return this.stamp({
@@ -120,6 +124,33 @@ export class EventNormalizer {
 			}
 		}
 		return this.stamp({ type: "message_end", messageId: asString(candidate.messageId) ?? "" });
+	}
+
+	/**
+	 * Accumulates the provider's own token and cost accounting.
+	 *
+	 * Read from the assistant message rather than estimated, because these numbers
+	 * are what a per-user quota, a platform budget breaker and any downstream
+	 * billing integration are enforced against. An estimate would make all three
+	 * quietly wrong, and a run billed on a guess is worse than one not billed.
+	 * Several messages can end in one turn (tool loops), so they are summed.
+	 */
+	private accumulateUsage(usage: unknown): void {
+		if (typeof usage !== "object" || usage === null) {
+			return;
+		}
+		const reported = usage as Record<string, unknown>;
+		this.inputTokens += asNumber(reported.input) + asNumber(reported.cacheRead) + asNumber(reported.cacheWrite);
+		this.outputTokens += asNumber(reported.output);
+		const cost = reported.cost;
+		if (typeof cost === "object" && cost !== null) {
+			this.costUsd += asNumber((cost as Record<string, unknown>).total);
+		}
+	}
+
+	/** Token and cost totals reported by the provider for this run so far. */
+	get accumulatedUsage(): { inputTokens: number; outputTokens: number; costUsd: number } {
+		return { inputTokens: this.inputTokens, outputTokens: this.outputTokens, costUsd: this.costUsd };
 	}
 
 	/** True when this run hit a provider error, so the outcome cannot be "completed". */
@@ -149,6 +180,10 @@ export class EventNormalizer {
 
 function asString(value: unknown): string | undefined {
 	return typeof value === "string" ? value : undefined;
+}
+
+function asNumber(value: unknown): number {
+	return typeof value === "number" && Number.isFinite(value) ? value : 0;
 }
 
 /** A short, redacted rendering of tool arguments for the trace and the UI. */
