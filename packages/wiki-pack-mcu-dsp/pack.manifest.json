@@ -1,0 +1,154 @@
+{
+	"packId": "novosense-mcu-dsp",
+	"packVersion": "0.1.0",
+	"platformContractVersion": "1.0.0",
+	"label": "NOVOSENSE MCU / DSP",
+	"description": "Evidence rules, retrieval and Wiki templates for NOVOSENSE NS800RT MCU and DSP documentation and SDKs.",
+	"sourceTypes": [
+		{
+			"id": "datasheet",
+			"label": "Datasheet",
+			"authoritativeFor": [
+				"electrical",
+				"package",
+				"absolute_maximum",
+				"model_specification"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "reference_manual",
+			"label": "Reference Manual",
+			"authoritativeFor": [
+				"register",
+				"peripheral_behavior",
+				"hardware_procedure"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "application_note",
+			"label": "Application Note",
+			"authoritativeFor": [
+				"recommended_procedure"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "sdk",
+			"label": "SDK",
+			"authoritativeFor": [
+				"api",
+				"macro",
+				"driver_behavior",
+				"example"
+			],
+			"versionedBySdk": true,
+			"paginated": false
+		}
+	],
+	"targetAttributes": [
+		{
+			"key": "family",
+			"label": "Family",
+			"required": true,
+			"isolating": true
+		},
+		{
+			"key": "model",
+			"label": "Model",
+			"required": false,
+			"isolating": true
+		},
+		{
+			"key": "sdkVersion",
+			"label": "SDK version",
+			"required": false,
+			"isolating": true
+		}
+	],
+	"claimClasses": [
+		"electrical",
+		"package",
+		"absolute_maximum",
+		"model_specification",
+		"register",
+		"peripheral_behavior",
+		"hardware_procedure",
+		"recommended_procedure",
+		"api",
+		"macro",
+		"driver_behavior",
+		"example"
+	],
+	"registeredTools": [
+		"resolve_target",
+		"search_wiki",
+		"read_wiki_page",
+		"search_evidence",
+		"read_evidence_range",
+		"get_dependency_context",
+		"report_unresolved"
+	],
+	"wikiPageTemplates": [
+		{
+			"id": "model",
+			"label": "Model page",
+			"requiredFrontmatter": [
+				"pageId",
+				"template",
+				"target",
+				"corpusRevision"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources",
+				"Open questions"
+			]
+		},
+		{
+			"id": "peripheral",
+			"label": "Peripheral page",
+			"requiredFrontmatter": [
+				"pageId",
+				"template",
+				"corpusRevision"
+			],
+			"requiredSections": [
+				"Overview",
+				"Registers",
+				"Sources"
+			]
+		}
+	],
+	"reviewScopes": [
+		{
+			"id": "family-ns800rt",
+			"label": "NS800RT family",
+			"description": "Anything specific to the NS800RT device family"
+		},
+		{
+			"id": "peripheral-adc",
+			"label": "ADC",
+			"description": "ADC peripheral behavior and registers"
+		},
+		{
+			"id": "sdk",
+			"label": "SDK",
+			"description": "Driver APIs, macros and example code"
+		},
+		{
+			"id": "electrical",
+			"label": "Electrical characteristics",
+			"description": "Electrical limits, packaging and absolute maximum ratings"
+		}
+	],
+	"upgradableFrom": [],
+	"retrieval": {
+		"projectionId": "novosense-mcu-corpus",
+		"minimumCorpusSchemaVersion": 1
+	}
+}
