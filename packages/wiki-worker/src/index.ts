@@ -1,3 +1,4 @@
+export * from "./conversation-history.js";
 export * from "./event-normalizer.js";
 export * from "./knowledge-session-runtime.js";
 export * from "./model-gateway.js";

@@ -112,3 +112,59 @@ describe("publishWikiChanges", () => {
 		expect(wikiIndex.search("glossary")).not.toContainEqual(expect.objectContaining({ pageId: "glossary" }));
 	});
 });
+
+describe("collect and commit as separate phases", () => {
+	it("collect validates without committing; commit publishes later without the VFS", async () => {
+		const { collectWikiChanges, commitWikiChanges } = await import("../src/wiki-writeback.js");
+		const vfs = await createWikiVfs({ corpusRoot, wikiRoot });
+		vfs.startObserving();
+		await vfs.writeText(
+			"/wiki/pages/concept/deferred.md",
+			[
+				"---",
+				"pageId: concept/deferred",
+				"title: Deferred commit",
+				"template: concept",
+				"sources: [/corpus/manual.md:1-2]",
+				"---",
+				"",
+				"## Overview",
+				"",
+				"Committed after the turn.",
+				"",
+				"## Sources",
+				"",
+				"- /corpus/manual.md:1-2",
+				"",
+				"## 未验证",
+				"",
+				"- 无",
+			].join("\n"),
+		);
+
+		const changes = await collectWikiChanges({
+			vfs,
+			observations: vfs.stopObserving(),
+			wikiStore,
+			corpusRevision: "sha256:trusted",
+			now: () => "2026-07-26T00:00:00.000Z",
+		});
+
+		expect(changes.drafts.map((draft) => draft.pageId)).toEqual(["concept/deferred"]);
+		await expect(wikiStore.readPage("concept/deferred")).rejects.toThrow();
+
+		const result = await commitWikiChanges({
+			changes,
+			wikiStore,
+			wikiIndex,
+			corpusRevision: "sha256:trusted",
+		});
+
+		expect(result.committedPageIds).toEqual(["concept/deferred"]);
+		const page = await wikiStore.readPage("concept/deferred");
+		expect(page.frontmatter.corpusRevision).toBe("sha256:trusted");
+		expect(wikiIndex.search("Committed after")).toContainEqual(
+			expect.objectContaining({ pageId: "concept/deferred" }),
+		);
+	});
+});

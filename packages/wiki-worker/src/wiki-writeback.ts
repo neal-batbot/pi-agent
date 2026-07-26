@@ -16,7 +16,7 @@ export interface PublishWikiChangesResult {
 	readonly deletedPageIds: string[];
 }
 
-interface WikiDraft {
+export interface WikiDraft {
 	readonly pageId: string;
 	readonly title: string;
 	readonly template: string;
@@ -27,7 +27,30 @@ interface WikiDraft {
 	readonly body: string;
 }
 
-export async function publishWikiChanges(options: PublishWikiChangesOptions): Promise<PublishWikiChangesResult> {
+/** Validated drafts and deletions, detached from the VFS so they can be committed later. */
+export interface CollectedWikiChanges {
+	readonly drafts: WikiDraft[];
+	readonly deletedPageIds: string[];
+}
+
+export const EMPTY_WIKI_CHANGES: CollectedWikiChanges = { drafts: [], deletedPageIds: [] };
+
+export interface CollectWikiChangesOptions {
+	readonly vfs: WikiVfs;
+	readonly observations: VfsObservations;
+	readonly wikiStore: GitWikiStore;
+	readonly corpusRevision: string;
+	readonly now?: () => string;
+}
+
+/**
+ * Reads and validates the turn's Wiki edits while the VFS is still alive.
+ *
+ * Validation stays inside the turn on purpose: a malformed draft is the Agent's
+ * mistake and must fail the run visibly. The git commit is *not* here — it is
+ * the slow, serialized part and runs after the turn via {@link commitWikiChanges}.
+ */
+export async function collectWikiChanges(options: CollectWikiChangesOptions): Promise<CollectedWikiChanges> {
 	const candidates: WikiDraft[] = [];
 	const deletedPageIds: string[] = [];
 	const publishedPageIds = new Set(await options.wikiStore.listPageIds());
@@ -83,8 +106,27 @@ export async function publishWikiChanges(options: PublishWikiChangesOptions): Pr
 		candidates.push(draft);
 	}
 
+	return { drafts: candidates, deletedPageIds };
+}
+
+export interface CommitWikiChangesOptions {
+	readonly changes: CollectedWikiChanges;
+	readonly wikiStore: GitWikiStore;
+	readonly wikiIndex: WikiIndex;
+	readonly corpusRevision: string;
+}
+
+/**
+ * Commits collected changes to the Wiki repository and updates the index.
+ *
+ * This is the serialized half: `GitWikiStore` funnels every commit through one
+ * write queue, so keeping it out of the turn means a busy platform's runs stop
+ * waiting on each other's git commits.
+ */
+export async function commitWikiChanges(options: CommitWikiChangesOptions): Promise<PublishWikiChangesResult> {
+	const { changes } = options;
 	const committedPageIds: string[] = [];
-	for (const draft of candidates) {
+	for (const draft of changes.drafts) {
 		await options.wikiStore.writePage(
 			draft.pageId,
 			{
@@ -102,13 +144,26 @@ export async function publishWikiChanges(options: PublishWikiChangesOptions): Pr
 		);
 		committedPageIds.push(draft.pageId);
 	}
-	for (const pageId of deletedPageIds) {
+	for (const pageId of changes.deletedPageIds) {
 		await options.wikiStore.deletePage(pageId, `wiki: remove ${pageId} @ ${options.corpusRevision}`);
 	}
-	if (committedPageIds.length > 0 || deletedPageIds.length > 0) {
-		await options.wikiIndex.rebuildFrom(options.wikiStore);
+	if (committedPageIds.length > 0 || changes.deletedPageIds.length > 0) {
+		// Incremental on purpose: a full rebuild re-reads every page from git and
+		// re-tokenizes the whole Wiki while searches queue behind it.
+		await options.wikiIndex.applyPageChanges(options.wikiStore, committedPageIds, changes.deletedPageIds);
 	}
-	return { committedPageIds, deletedPageIds };
+	return { committedPageIds, deletedPageIds: [...changes.deletedPageIds] };
+}
+
+/** Collect and commit in one call — the synchronous path tests exercise. */
+export async function publishWikiChanges(options: PublishWikiChangesOptions): Promise<PublishWikiChangesResult> {
+	const changes = await collectWikiChanges(options);
+	return commitWikiChanges({
+		changes,
+		wikiStore: options.wikiStore,
+		wikiIndex: options.wikiIndex,
+		corpusRevision: options.corpusRevision,
+	});
 }
 
 function parseDraft(content: string, pathPageId: string): Omit<WikiDraft, "updatedAt"> {

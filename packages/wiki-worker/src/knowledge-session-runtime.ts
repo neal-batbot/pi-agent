@@ -9,9 +9,10 @@ import type { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
 import { createWikiVfs, type WikiVfs } from "@wiki-platform/vfs";
 import { EventNormalizer } from "./event-normalizer.js";
 import type { ModelGateway } from "./model-gateway.js";
+import { installAfterToolCall } from "./pi-session-adapter.js";
 import { createOutputAccountant } from "./tool-policy.js";
 import { TurnBudget, type TurnBudgetOptions } from "./turn-budget.js";
-import { publishWikiChanges } from "./wiki-writeback.js";
+import { type CollectedWikiChanges, collectWikiChanges, EMPTY_WIKI_CHANGES } from "./wiki-writeback.js";
 
 export interface KnowledgeSessionOptions {
 	readonly sessionId: string;
@@ -111,24 +112,20 @@ export class KnowledgeSessionRuntime {
 
 	private installOutputAccountant(): void {
 		const session = this.requireSession();
-		const agent = session.agent as unknown as Record<string, unknown>;
-		const piAfterToolCall = agent.afterToolCall as
-			| ((context: unknown, result?: unknown) => Promise<unknown>)
-			| undefined;
 		const accountant = createOutputAccountant({ budget: this.budget });
-		agent.afterToolCall = async (context: never, result?: never) => {
-			const overBudget = await accountant(context, result ?? {});
-			if (overBudget) {
-				return overBudget;
-			}
-			return piAfterToolCall ? piAfterToolCall(context, result) : undefined;
-		};
+		// The executed tool result lives on `context.result`; the adapter owns the
+		// knowledge of Pi's hook shape and turns any upgrade drift into a type error.
+		installAfterToolCall(session.agent, (context) => accountant(context, context.result ?? {}));
 	}
 
 	async prompt(
 		runId: string,
 		text: string,
-	): Promise<{ outcome: "completed" | "aborted" | "error" | "budget_exceeded"; filesRead: string[] }> {
+	): Promise<{
+		outcome: "completed" | "aborted" | "error" | "budget_exceeded";
+		filesRead: string[];
+		wikiChanges: CollectedWikiChanges;
+	}> {
 		const session = this.requireSession();
 		const vfs = this.requireVfs();
 		this.budget.begin();
@@ -158,11 +155,13 @@ export class KnowledgeSessionRuntime {
 		try {
 			await session.prompt(text);
 			const observations = vfs.stopObserving();
-			await publishWikiChanges({
+			// Validation happens here, while the VFS is alive, so a malformed draft
+			// still fails the run. The git commit is the caller's to schedule — it is
+			// serialized platform-wide and has no business inside the turn.
+			const wikiChanges = await collectWikiChanges({
 				vfs,
 				observations,
 				wikiStore: this.options.wikiStore,
-				wikiIndex: this.options.wikiIndex,
 				corpusRevision: this.options.corpusRevision,
 				now: this.options.now,
 			});
@@ -174,7 +173,7 @@ export class KnowledgeSessionRuntime {
 						? "aborted"
 						: "completed";
 			this.emit(this.requireNormalizer().runEnd(outcome, this.usage()));
-			return { outcome, filesRead: observations.readFiles };
+			return { outcome, filesRead: observations.readFiles, wikiChanges };
 		} catch (error) {
 			vfs.stopObserving();
 			this.emit(
@@ -184,7 +183,7 @@ export class KnowledgeSessionRuntime {
 				}),
 			);
 			this.emit(this.requireNormalizer().runEnd("error", this.usage()));
-			return { outcome: "error", filesRead: [] };
+			return { outcome: "error", filesRead: [], wikiChanges: EMPTY_WIKI_CHANGES };
 		} finally {
 			clearTimeout(deadline);
 			this.unsubscribe?.();
