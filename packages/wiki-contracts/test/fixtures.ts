@@ -40,6 +40,7 @@ export const runEventSequenceFixture: readonly WikiRunEvent[] = [
 		toolCallId: "call_1",
 		tool: "bash",
 		argsSummary: 'command="rg ADC /corpus"',
+		displayInput: "rg ADC /corpus",
 		at: "2026-07-25T02:15:01.000Z",
 	},
 	{
@@ -51,6 +52,8 @@ export const runEventSequenceFixture: readonly WikiRunEvent[] = [
 		ok: true,
 		durationMs: 42,
 		truncated: false,
+		outputPreview: "/corpus/manual.md:42:ADC",
+		outputTruncated: false,
 		at: "2026-07-25T02:15:01.100Z",
 	},
 	{ type: "text_delta", runId: "run_1", seq: 3, delta: "answer", at: "2026-07-25T02:15:02.000Z" },

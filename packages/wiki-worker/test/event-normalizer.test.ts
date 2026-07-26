@@ -77,15 +77,42 @@ describe("what reaches the browser", () => {
 			toolCallId: "c1",
 			tool: "bash",
 			argsSummary: 'command="rg ADC /corpus"',
+			displayInput: "rg ADC /corpus",
 		});
 
 		const end = subject.fromAgentEvent({
 			type: "tool_execution_end",
 			toolCallId: "c1",
 			toolName: "bash",
-			durationMs: 42,
+			result: { content: [{ type: "text", text: "/corpus/manual.md:42:ADC" }], details: { exitCode: 0 } },
 		});
-		expect(end).toMatchObject({ type: "tool_end", ok: true, durationMs: 42 });
+		expect(end).toMatchObject({
+			type: "tool_end",
+			ok: true,
+			outputPreview: "/corpus/manual.md:42:ADC",
+			outputTruncated: false,
+		});
+	});
+
+	it("never forwards Wiki draft bodies or edit replacement text", () => {
+		const subject = normalizer();
+		const write = subject.fromAgentEvent({
+			type: "tool_execution_start",
+			toolCallId: "w1",
+			toolName: "write",
+			args: { path: "/wiki/pages/adc.md", content: "private draft body" },
+		});
+		const edit = subject.fromAgentEvent({
+			type: "tool_execution_start",
+			toolCallId: "e1",
+			toolName: "edit",
+			args: { path: "/wiki/pages/adc.md", oldText: "secret old", newText: "secret new" },
+		});
+
+		expect(write).toMatchObject({ displayInput: "/wiki/pages/adc.md · 18 bytes" });
+		expect(edit).toMatchObject({ displayInput: "/wiki/pages/adc.md · exact replacement" });
+		expect(JSON.stringify([write, edit])).not.toContain("private draft body");
+		expect(JSON.stringify([write, edit])).not.toContain("secret");
 	});
 
 	it("marks a failed tool execution", () => {

@@ -127,11 +127,11 @@ export function createMcuDspTools(vfs: WikiVfs, options: McuDspToolOptions = {})
 			parameters: writeParameters,
 			async execute(_toolCallId, params) {
 				const virtualPath = vfs.resolvePath("/", params.path);
-				validatePublishableDraft(virtualPath, params.content);
+				const content = preparePublishableDraft(virtualPath, params.content);
 				await vfs.mkdir(path.posix.dirname(virtualPath));
-				await vfs.writeText(virtualPath, params.content);
+				await vfs.writeText(virtualPath, content);
 				return {
-					content: [{ type: "text", text: `Wrote ${Buffer.byteLength(params.content)} bytes to ${virtualPath}` }],
+					content: [{ type: "text", text: `Wrote ${Buffer.byteLength(content)} bytes to ${virtualPath}` }],
 					details: {},
 				};
 			},
@@ -155,8 +155,7 @@ export function createMcuDspTools(vfs: WikiVfs, options: McuDspToolOptions = {})
 					throw new Error(`oldText occurs more than once in ${virtualPath}; include more surrounding text`);
 				}
 				const edited = `${content.slice(0, first)}${params.newText}${content.slice(first + params.oldText.length)}`;
-				validatePublishableDraft(virtualPath, edited);
-				await vfs.writeText(virtualPath, edited);
+				await vfs.writeText(virtualPath, preparePublishableDraft(virtualPath, edited));
 				return { content: [{ type: "text", text: `Replaced one block in ${virtualPath}` }], details: {} };
 			},
 		}),
@@ -172,9 +171,9 @@ export function createMcuDspTools(vfs: WikiVfs, options: McuDspToolOptions = {})
 	return tools;
 }
 
-function validatePublishableDraft(virtualPath: string, content: string): void {
+function preparePublishableDraft(virtualPath: string, content: string): string {
 	if (!virtualPath.startsWith("/wiki/pages/") || !virtualPath.endsWith(".md")) {
-		return;
+		return content;
 	}
 	const pageId = virtualPath.slice("/wiki/pages/".length, -".md".length);
 	if (!isValidWikiPageId(pageId)) {
@@ -187,14 +186,83 @@ function validatePublishableDraft(virtualPath: string, content: string): void {
 	if (declaredPageId && declaredPageId !== pageId) {
 		throw new Error(`Wiki draft declares pageId "${declaredPageId}" but its path requires "${pageId}"`);
 	}
-	if (!/^sources:\s*\[[^\]\n]*\]\s*$/m.test(content)) {
+	const normalizedSources = normalizeSourcesList(content);
+	if (!/^sources:\s*\[[^\]\n]*\]\s*$/m.test(normalizedSources)) {
 		throw new Error(
 			'Wiki drafts require sources as one inline bracketed list, for example "sources: [/corpus/a.md:1-2]"',
 		);
 	}
-	for (const heading of ["## Overview", "## Sources"]) {
-		if (!content.split(/\r?\n/).includes(heading)) {
-			throw new Error(`Wiki drafts require the literal structural heading "${heading}"`);
-		}
+	return ensureStructuralSections(normalizedSources);
+}
+
+function normalizeSourcesList(content: string): string {
+	const lines = content.replace(/\r\n/g, "\n").split("\n");
+	if (lines[0] !== "---") {
+		return content;
 	}
+	const frontmatterEnd = lines.indexOf("---", 1);
+	if (frontmatterEnd === -1) {
+		return content;
+	}
+	const sourcesLine = lines.findIndex(
+		(line, index) => index > 0 && index < frontmatterEnd && /^sources:\s*$/.test(line),
+	);
+	if (sourcesLine === -1) {
+		return content;
+	}
+
+	const sources: string[] = [];
+	let nextLine = sourcesLine + 1;
+	while (nextLine < frontmatterEnd) {
+		const match = lines[nextLine].match(/^\s+-\s+(.+?)\s*$/);
+		if (!match) {
+			break;
+		}
+		const quoted = match[1].match(/^(["'])(.*)\1$/);
+		const source = quoted ? quoted[2] : match[1];
+		if (source.includes(",") || source.includes("[") || source.includes("]")) {
+			throw new Error(`Wiki source "${source}" cannot be represented by the platform's inline list format`);
+		}
+		sources.push(source);
+		nextLine += 1;
+	}
+	if (sources.length === 0) {
+		return content;
+	}
+	lines.splice(sourcesLine, nextLine - sourcesLine, `sources: [${sources.join(", ")}]`);
+	return lines.join("\n");
+}
+
+function ensureStructuralSections(content: string): string {
+	const lines = content.replace(/\r\n/g, "\n").split("\n");
+	const frontmatterEnd = lines[0] === "---" ? lines.indexOf("---", 1) : -1;
+	if (frontmatterEnd === -1) {
+		return content;
+	}
+
+	const sourcesLine = lines.slice(1, frontmatterEnd).find((line) => /^sources:\s*\[[^\]\n]*\]\s*$/.test(line));
+	if (!sourcesLine) {
+		return content;
+	}
+	const sources = sourcesLine
+		.slice(sourcesLine.indexOf("[") + 1, sourcesLine.lastIndexOf("]"))
+		.split(",")
+		.map((source) => source.trim())
+		.filter(Boolean);
+	const body = lines.slice(frontmatterEnd + 1);
+
+	while (body[0] === "") {
+		body.shift();
+	}
+	if (!body.includes("## Overview")) {
+		body.unshift("## Overview", "");
+	}
+	if (!body.includes("## Sources")) {
+		while (body.at(-1) === "") {
+			body.pop();
+		}
+		body.push("", "## Sources", "", ...sources.map((source) => `- ${source}`));
+	}
+
+	return [...lines.slice(0, frontmatterEnd + 1), "", ...body].join("\n");
 }

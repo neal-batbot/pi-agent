@@ -21,6 +21,7 @@ export type WikiRunEvent =
 			toolCallId: string;
 			tool: string;
 			argsSummary: string;
+			displayInput: string;
 			at: string;
 	  }
 	| {
@@ -32,6 +33,8 @@ export type WikiRunEvent =
 			ok: boolean;
 			durationMs: number;
 			truncated: boolean;
+			outputPreview: string;
+			outputTruncated: boolean;
 			at: string;
 	  }
 	| { type: "run_error"; runId: string; seq: number; error: ToolError; at: string }

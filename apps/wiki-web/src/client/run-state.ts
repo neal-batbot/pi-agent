@@ -5,9 +5,12 @@ export interface ToolActivity {
 	readonly toolCallId: string;
 	readonly tool: string;
 	readonly argsSummary: string;
+	readonly displayInput: string;
 	readonly status: "running" | "ok" | "failed";
 	readonly durationMs?: number;
 	readonly truncated?: boolean;
+	readonly outputPreview?: string;
+	readonly outputTruncated?: boolean;
 }
 
 export interface RunState {
@@ -71,7 +74,13 @@ export function reduceRunEvent(state: ChatState, event: WikiRunEvent): ChatState
 					...run,
 					tools: [
 						...run.tools,
-						{ toolCallId: event.toolCallId, tool: event.tool, argsSummary: event.argsSummary, status: "running" },
+						{
+							toolCallId: event.toolCallId,
+							tool: event.tool,
+							argsSummary: event.argsSummary,
+							displayInput: event.displayInput || event.argsSummary,
+							status: "running",
+						},
 					],
 				},
 			};
@@ -88,6 +97,8 @@ export function reduceRunEvent(state: ChatState, event: WikiRunEvent): ChatState
 									status: event.ok ? "ok" : "failed",
 									durationMs: event.durationMs,
 									truncated: event.truncated,
+									outputPreview: event.outputPreview,
+									outputTruncated: event.outputTruncated,
 								}
 							: tool,
 					),
@@ -110,6 +121,36 @@ export function reduceRunEvent(state: ChatState, event: WikiRunEvent): ChatState
 
 export function reduceRunEvents(state: ChatState, events: readonly WikiRunEvent[]): ChatState {
 	return events.reduce(reduceRunEvent, state);
+}
+
+export function toolsFromRunEvents(events: readonly WikiRunEvent[]): readonly ToolActivity[] {
+	return reduceRunEvents(initialChatState(), events).run.tools;
+}
+
+/**
+ * Replaces a completed stream with the server's durable messages.
+ *
+ * The run identity and outcome remain available for feedback and reconnect
+ * bookkeeping, while transient text and tools are cleared because the stored
+ * assistant message now owns both.
+ */
+export function replaceWithStoredMessages(
+	state: ChatState,
+	messages: readonly StoredMessage[],
+	completedRunId: string,
+): ChatState {
+	if (state.run.runId !== completedRunId) {
+		return state;
+	}
+	return {
+		messages,
+		run: {
+			...EMPTY_RUN_STATE,
+			runId: state.run.runId,
+			outcome: state.run.outcome,
+			lastSeq: state.run.lastSeq,
+		},
+	};
 }
 
 /** Appends the user's message optimistically, before the server confirms it. */

@@ -80,7 +80,51 @@ describe("MCU/DSP VFS tool surface", () => {
 		).rejects.toThrow(/EROFS|read-only/i);
 	});
 
-	it("rejects a Wiki draft whose structural headings or sources cannot be published", async () => {
+	it("normalizes a YAML sources list before writing the Wiki draft", async () => {
+		const vfs = await createWikiVfs({ corpusRoot, wikiRoot });
+		const tools = createMcuDspTools(vfs);
+		const write = tools.find((tool) => tool.name === "write");
+
+		await write?.execute(
+			"write-yaml-sources",
+			{
+				path: "/wiki/pages/adc.md",
+				content:
+					"---\ntitle: ADC\ntemplate: concept\nsources:\n  - /corpus/NS800RT102x/manual.md:2\n  - /corpus/NS800RT102x/manual.md:3\n---\n## Overview\n\nADC\n\n## Sources\n\n- /corpus/NS800RT102x/manual.md:2-3\n",
+			},
+			undefined,
+			undefined,
+			{} as never,
+		);
+
+		expect(await vfs.readText("/wiki/pages/adc.md")).toContain(
+			"sources: [/corpus/NS800RT102x/manual.md:2, /corpus/NS800RT102x/manual.md:3]",
+		);
+	});
+
+	it("supplies canonical structural sections without discarding the draft body", async () => {
+		const vfs = await createWikiVfs({ corpusRoot, wikiRoot });
+		const tools = createMcuDspTools(vfs);
+		const write = tools.find((tool) => tool.name === "write");
+
+		await write?.execute(
+			"write-localized-sections",
+			{
+				path: "/wiki/pages/adc.md",
+				content:
+					"---\ntitle: ADC\ntemplate: concept\nsources: [/corpus/NS800RT102x/manual.md:2]\n---\n## 配置说明\n\n保留这段已验证正文。\n",
+			},
+			undefined,
+			undefined,
+			{} as never,
+		);
+
+		const content = await vfs.readText("/wiki/pages/adc.md");
+		expect(content).toContain("## Overview\n\n## 配置说明\n\n保留这段已验证正文。");
+		expect(content).toContain("## Sources\n\n- /corpus/NS800RT102x/manual.md:2");
+	});
+
+	it("rejects a Wiki draft whose sources cannot be published", async () => {
 		const tools = createMcuDspTools(await createWikiVfs({ corpusRoot, wikiRoot }));
 		const write = tools.find((tool) => tool.name === "write");
 
@@ -89,13 +133,13 @@ describe("MCU/DSP VFS tool surface", () => {
 				"write-invalid",
 				{
 					path: "/wiki/pages/adc.md",
-					content: "---\ntitle: ADC\ntemplate: concept\nsources:\n  - /corpus/a.md:1\n---\n## 概述\n",
+					content: "---\ntitle: ADC\ntemplate: concept\nsources: /corpus/a.md:1\n---\n## 概述\n",
 				},
 				undefined,
 				undefined,
 				{} as never,
 			),
-		).rejects.toThrow(/inline bracketed list|Overview/i);
+		).rejects.toThrow(/inline bracketed list/i);
 	});
 
 	it("requires one Wiki consultation before corpus investigation", async () => {

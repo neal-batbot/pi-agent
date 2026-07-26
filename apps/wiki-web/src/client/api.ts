@@ -1,3 +1,7 @@
+import type { WikiRunEvent } from "@wiki-platform/contracts";
+
+export type ToolRunEvent = Extract<WikiRunEvent, { type: "tool_start" | "tool_end" }>;
+
 export interface SessionSummary {
 	readonly id: string;
 	readonly title: string;
@@ -12,6 +16,7 @@ export interface StoredMessage {
 	readonly content: string;
 	readonly createdAt: string;
 	readonly runId?: string;
+	readonly toolEvents?: readonly ToolRunEvent[];
 }
 
 export interface WikiSearchHit {
@@ -96,7 +101,11 @@ export class PlatformApi {
 		rating: "helpful" | "not_helpful" | "problem_report",
 		comment = "",
 	): Promise<{ recorded: boolean }> {
-		return this.request("POST", `/api/runs/${runId}/feedback`, { rating, comment });
+		return this.request(
+			"POST",
+			`/api/runs/${runId}/feedback`,
+			comment.trim().length > 0 ? { rating, comment } : { rating },
+		);
 	}
 
 	wikiIndex(): Promise<{ revision: { commit: string }; pageIds: string[] }> {

@@ -69,22 +69,30 @@ export class EventNormalizer {
 				return this.fromMessageUpdate(candidate);
 			case "message_end":
 				return this.fromMessageEnd(candidate);
-			case "tool_execution_start":
+			case "tool_execution_start": {
+				const tool = asString(candidate.toolName) ?? "";
+				const displayInput = displayInputForTool(tool, candidate.args);
 				return this.stamp({
 					type: "tool_start",
 					toolCallId: asString(candidate.toolCallId) ?? "",
-					tool: asString(candidate.toolName) ?? "",
-					argsSummary: summarizeArgs(candidate.args),
+					tool,
+					argsSummary: tool === "bash" || tool === "read" ? summarizeArgs(candidate.args) : displayInput,
+					displayInput,
 				});
-			case "tool_execution_end":
+			}
+			case "tool_execution_end": {
+				const output = toolOutputPreview(candidate.result);
 				return this.stamp({
 					type: "tool_end",
 					toolCallId: asString(candidate.toolCallId) ?? "",
 					tool: asString(candidate.toolName) ?? "",
 					ok: candidate.isError !== true,
-					durationMs: typeof candidate.durationMs === "number" ? candidate.durationMs : 0,
+					durationMs: 0,
 					truncated: candidate.truncated === true,
+					outputPreview: output.text,
+					outputTruncated: output.truncated,
 				});
+			}
 			default:
 				// agent_start, turn_start, thinking deltas, compaction, provider
 				// internals: nothing the user or the audit log needs.
@@ -176,6 +184,65 @@ function asString(value: unknown): string | undefined {
 
 function asNumber(value: unknown): number {
 	return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+const TOOL_INPUT_PREVIEW_LENGTH = 2_000;
+const TOOL_OUTPUT_PREVIEW_LENGTH = 8_192;
+
+function displayInputForTool(tool: string, args: unknown): string {
+	if (typeof args !== "object" || args === null) {
+		return "";
+	}
+	const input = args as Record<string, unknown>;
+	const path = asString(input.path) ?? asString(input.file_path) ?? "";
+
+	switch (tool) {
+		case "bash":
+			return clip(asString(input.command) ?? "", TOOL_INPUT_PREVIEW_LENGTH).text;
+		case "read": {
+			const window = [
+				typeof input.offset === "number" ? `offset ${input.offset}` : "",
+				typeof input.limit === "number" ? `limit ${input.limit}` : "",
+			]
+				.filter(Boolean)
+				.join(", ");
+			return window.length > 0 ? `${path} · ${window}` : path;
+		}
+		case "write": {
+			const content = asString(input.content) ?? "";
+			return `${path} · ${Buffer.byteLength(content, "utf8")} bytes`;
+		}
+		case "edit":
+			return `${path} · exact replacement`;
+		default:
+			return "";
+	}
+}
+
+function toolOutputPreview(result: unknown): { text: string; truncated: boolean } {
+	if (typeof result !== "object" || result === null) {
+		return { text: "", truncated: false };
+	}
+	const content = (result as Record<string, unknown>).content;
+	if (!Array.isArray(content)) {
+		return { text: "", truncated: false };
+	}
+	const text = content
+		.flatMap((part) => {
+			if (typeof part !== "object" || part === null) {
+				return [];
+			}
+			const candidate = part as Record<string, unknown>;
+			return candidate.type === "text" && typeof candidate.text === "string" ? [candidate.text] : [];
+		})
+		.join("\n");
+	return clip(text, TOOL_OUTPUT_PREVIEW_LENGTH);
+}
+
+function clip(value: string, maxLength: number): { text: string; truncated: boolean } {
+	return value.length <= maxLength
+		? { text: value, truncated: false }
+		: { text: `${value.slice(0, maxLength - 1)}…`, truncated: true };
 }
 
 /** A short, redacted rendering of tool arguments for the trace and the UI. */
