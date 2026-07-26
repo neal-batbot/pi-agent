@@ -78,6 +78,40 @@ describe("chat view integration", () => {
 		expect(helpful?.isConnected).toBe(true);
 	});
 
+	it("shows the model picker in the composer and saves a change", async () => {
+		const menu = {
+			available: [
+				{ id: "v4-flash", label: "Flash" },
+				{ id: "v4-pro", label: "Pro" },
+			],
+			selected: "v4-flash",
+			defaultId: "v4-flash",
+		};
+		const saveSettings = vi.fn(async (modelId: string) => ({ models: { ...menu, selected: modelId } }));
+		const view = new ChatView();
+		view.api = { getSettings: async () => ({ models: menu }), saveSettings } as unknown as PlatformApi;
+		view.chat = initialChatState();
+		document.body.append(view);
+		await vi.waitFor(() => expect(view.querySelector(".composer-model")).not.toBeNull());
+
+		const picker = view.querySelector<HTMLSelectElement>(".composer-model");
+		expect(picker?.value).toBe("v4-flash");
+		if (picker) {
+			picker.value = "v4-pro";
+			picker.dispatchEvent(new Event("change", { bubbles: true }));
+		}
+		await vi.waitFor(() => expect(saveSettings).toHaveBeenCalledWith("v4-pro"));
+	});
+
+	it("hides the model picker when settings are unavailable", async () => {
+		const view = new ChatView();
+		view.chat = initialChatState();
+		document.body.append(view);
+		await view.updateComplete;
+		expect(view.querySelector(".composer-model")).toBeNull();
+		expect(view.querySelector(".composer-send")).not.toBeNull();
+	});
+
 	it("offers a jump-to-latest affordance when the reader scrolls away from the bottom", async () => {
 		const view = new ChatView();
 		view.chat = initialChatState([{ id: "m1", role: "assistant", content: "答案", createdAt: AT }]);

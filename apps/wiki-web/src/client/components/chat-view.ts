@@ -2,7 +2,7 @@ import { isFlowControlError } from "@wiki-platform/contracts";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import type { PlatformApi, StoredMessage } from "../api.js";
+import type { PlatformApi, SettingsView, StoredMessage } from "../api.js";
 import { renderMarkdownHtml } from "../markdown.js";
 import { showStreamingCursor, toolCardPresentation, toolTracePresentation } from "../presentation.js";
 import { type ChatState, type RunState, type ToolActivity, toolsFromRunEvents } from "../run-state.js";
@@ -28,7 +28,13 @@ export class ChatView extends LitElement {
 	@state() private feedbackSent?: string;
 	@state() private feedbackFailed?: string;
 	@state() private atBottom = true;
+	@state() private modelMenu?: SettingsView["models"];
 	private followTranscript = true;
+
+	override connectedCallback(): void {
+		super.connectedCallback();
+		void this.loadModelMenu();
+	}
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
@@ -229,13 +235,60 @@ export class ChatView extends LitElement {
 						}
 					}}
 				></textarea>
-				${
-					run.streaming
-						? html`<button type="button" @click=${() => this.onAbort?.()}>中止</button>`
-						: html`<button type="button" class="primary" ?disabled=${this.busy || this.draft.trim().length === 0} @click=${() => this.send()}>发送</button>`
-				}
+				<div class="composer-bar">
+					<span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
+					<span class="composer-spacer"></span>
+					${this.renderModelPicker(run)}
+					${
+						run.streaming
+							? html`<button type="button" class="composer-send stop" aria-label="中止回答" title="中止回答" @click=${() => this.onAbort?.()}><span aria-hidden="true">■</span></button>`
+							: html`<button type="button" class="composer-send" aria-label="发送" title="发送 (Enter)" ?disabled=${this.busy || this.draft.trim().length === 0} @click=${() => this.send()}><span aria-hidden="true">↑</span></button>`
+					}
+				</div>
 			</div>
 		`;
+	}
+
+	private renderModelPicker(run: RunState): TemplateResult | typeof nothing {
+		if (!this.modelMenu || this.modelMenu.available.length === 0) {
+			return nothing;
+		}
+		return html`
+			<select
+				class="composer-model"
+				aria-label="回答模型"
+				title="回答模型，下一问生效"
+				.value=${this.modelMenu.selected}
+				?disabled=${run.streaming}
+				@change=${(event: Event) => this.selectModel((event.target as HTMLSelectElement).value)}
+			>
+				${this.modelMenu.available.map(
+					(model) =>
+						html`<option value=${model.id} ?selected=${model.id === this.modelMenu?.selected}>${model.label}</option>`,
+				)}
+			</select>
+		`;
+	}
+
+	private async loadModelMenu(): Promise<void> {
+		try {
+			this.modelMenu = (await this.api?.getSettings())?.models;
+		} catch {
+			// The picker is a convenience; without it the composer still sends.
+		}
+	}
+
+	private async selectModel(modelId: string): Promise<void> {
+		if (!this.modelMenu || this.modelMenu.selected === modelId) {
+			return;
+		}
+		const previous = this.modelMenu;
+		this.modelMenu = { ...previous, selected: modelId };
+		try {
+			this.modelMenu = (await this.api?.saveSettings(modelId))?.models ?? previous;
+		} catch {
+			this.modelMenu = previous;
+		}
 	}
 
 	private send(): void {
