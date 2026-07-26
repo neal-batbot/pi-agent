@@ -174,3 +174,34 @@ describe("composer attachments", () => {
 		expect(view.querySelector(".attachment-error")?.textContent).toContain("huge.log");
 	});
 });
+
+describe("source peek", () => {
+	it("opens an excerpt panel when a citation is clicked", async () => {
+		const corpusFile = vi.fn(async () => ({
+			path: "/corpus/NS800RT102x/manual.md",
+			totalLines: 60,
+			startLine: 28,
+			citedFrom: 30,
+			citedTo: 31,
+			lines: ["line 28", "line 29", "line 30", "line 31", "line 32"],
+		}));
+		const view = new ChatView();
+		view.api = { corpusFile } as unknown as PlatformApi;
+		view.chat = initialChatState([
+			{ id: "m1", role: "assistant", content: "依据 /corpus/NS800RT102x/manual.md:30-31 判断。", createdAt: AT },
+		]);
+		document.body.append(view);
+		await view.updateComplete;
+
+		view.querySelector<HTMLButtonElement>("button.citation")?.click();
+		await vi.waitFor(() => expect(view.querySelector(".source-peek-body")).not.toBeNull());
+
+		expect(corpusFile).toHaveBeenCalledWith("/corpus/NS800RT102x/manual.md", 30, 31);
+		const cited = [...view.querySelectorAll(".source-line.cited")];
+		expect(cited.map((line) => line.textContent?.trim())).toEqual(["30line 30", "31line 31"]);
+
+		view.querySelector<HTMLButtonElement>(".source-peek-close")?.click();
+		await view.updateComplete;
+		expect(view.querySelector(".source-peek")).toBeNull();
+	});
+});

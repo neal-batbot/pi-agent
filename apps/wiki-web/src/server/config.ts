@@ -22,6 +22,12 @@ export interface PlatformConfig {
 	readonly corpusRoot: string;
 	readonly auth: AuthConfig;
 	readonly knowledgeSpaceId: string;
+	/**
+	 * Whether the Agent's Wiki edits require human review before publication.
+	 * "required" is the default: an unreviewed page in the Published Wiki is a
+	 * governance decision someone should have made on purpose (WIKI_REVIEW_MODE=direct).
+	 */
+	readonly reviewMode: "direct" | "required";
 }
 
 export class ConfigError extends Error {
@@ -67,5 +73,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig
 		corpusRoot: required(env, "MCU_CORPUS_ROOT", "Point it at the Raw Sources workspace."),
 		auth,
 		knowledgeSpaceId: env.WIKI_SPACE_ID ?? "0199a000-0000-7000-8000-000000000001",
+		reviewMode: env.WIKI_REVIEW_MODE === "direct" ? "direct" : "required",
 	};
 }

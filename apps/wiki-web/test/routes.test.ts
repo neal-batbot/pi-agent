@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { SqliteDriver } from "@wiki-platform/db";
@@ -67,6 +67,14 @@ beforeEach(async () => {
 	const wikiIndex = new WikiIndex();
 	await wikiIndex.rebuildFrom(wikiStore);
 
+	const corpusRoot = path.join(scratch, "corpus");
+	await mkdir(path.join(corpusRoot, "NS800RT102x"), { recursive: true });
+	await writeFile(
+		path.join(corpusRoot, "NS800RT102x", "manual.md"),
+		Array.from({ length: 60 }, (_, index) => `line ${index + 1}`).join("\n"),
+		"utf8",
+	);
+
 	deps = {
 		store,
 		host: stubHost(),
@@ -74,6 +82,7 @@ beforeEach(async () => {
 		wikiStore,
 		wikiIndex,
 		corpusRevision: CORPUS_REVISION,
+		corpusRoot,
 		knowledgeSpaceId: SPACE_ID,
 		models: [
 			{ id: "model-flash", label: "Flash" },
@@ -191,6 +200,41 @@ describe("sessions", () => {
 			assistants.find((message) => message.content === content)?.toolEvents?.map((event) => event.tool);
 		expect(toolsFor("回答 0")).toEqual(["bash"]);
 		expect(toolsFor("回答 1")).toEqual(["read"]);
+	});
+
+	it("renames a session", async () => {
+		const session = await seedSession(store);
+		const response = await dispatch({
+			path: `/api/sessions/${session.id}`,
+			method: "PATCH",
+			body: { title: "EPWM 死区调查" },
+		});
+		expect(response.status).toBe(200);
+		expect((await store.getSession(USER_ID, session.id))?.title).toBe("EPWM 死区调查");
+	});
+
+	it("titles a fresh session from its first question", async () => {
+		const created = await dispatch({ path: "/api/sessions", method: "POST", body: {} });
+		const sessionId = created.json<{ session: { id: string; title: string } }>().session.id;
+
+		await dispatch({
+			path: `/api/sessions/${sessionId}/messages`,
+			method: "POST",
+			body: { content: "NS800RT1025 的 ADC 采样保持时间怎么配置？这个问题比较长会被截断吗我们看看效果" },
+		});
+
+		const title = (await store.getSession(USER_ID, sessionId))?.title ?? "";
+		expect(title.startsWith("NS800RT1025 的 ADC 采样保持时间怎么配置？")).toBe(true);
+		expect(title.endsWith("…")).toBe(true);
+		expect(title.length).toBeLessThanOrEqual(33);
+
+		// A second question must not overwrite the earned title.
+		await dispatch({
+			path: `/api/sessions/${sessionId}/messages`,
+			method: "POST",
+			body: { content: "另一个问题" },
+		});
+		expect((await store.getSession(USER_ID, sessionId))?.title).toBe(title);
 	});
 
 	it("404s another user's session rather than revealing that it exists", async () => {
@@ -534,6 +578,105 @@ describe("settings", () => {
 		await store.saveUserSettings(USER_ID, { modelId: "retired-model" });
 		const response = await dispatch({ path: "/api/settings" });
 		expect(response.json()).toMatchObject({ models: { selected: "model-flash" } });
+	});
+});
+
+describe("wiki proposals", () => {
+	const DRAFT = {
+		pageId: "concept/tz-trip",
+		title: "TZ trip zones",
+		template: "concept",
+		reviewScopes: ["sdk"],
+		sources: ["/corpus/manual.md:1-2"],
+		updatedAt: "2026-07-26T00:00:00.000Z",
+		body: "## Overview\n\nTrip zones latch faults.\n\n## Sources\n\n- /corpus/manual.md:1-2\n\n## 未验证\n\n- 无",
+	};
+
+	async function fileProposal() {
+		return store.createWikiProposal({
+			title: "TZ trip zones",
+			rationale: "run r-1",
+			packId: "novosense-mcu-dsp",
+			packVersion: "0.1.0",
+			corpusRevision: CORPUS_REVISION,
+			baseWikiRevision: "rev-0",
+			drafts: [DRAFT],
+			deletedPageIds: [],
+			previousBodies: new Map([[DRAFT.pageId, null]]),
+		});
+	}
+
+	it("lists a pending proposal with its page count and detail", async () => {
+		const proposalId = await fileProposal();
+
+		const listed = await dispatch({ path: "/api/proposals" });
+		expect(listed.json<{ proposals: { id: string; pageCount: number }[] }>().proposals).toMatchObject([
+			{ id: proposalId, pageCount: 1, status: "pending_review" },
+		]);
+
+		const detail = await dispatch({ path: `/api/proposals/${proposalId}` });
+		expect(detail.json<{ changes: { pageId: string; kind: string; previousBody: null }[] }>().changes).toMatchObject([
+			{ pageId: DRAFT.pageId, kind: "create", previousBody: null },
+		]);
+	});
+
+	it("publishes the pages on approval and refuses a second decision", async () => {
+		const proposalId = await fileProposal();
+
+		const approved = await dispatch({ path: `/api/proposals/${proposalId}/approve`, method: "POST", body: {} });
+		expect(approved.json()).toMatchObject({ published: true, committedPageIds: [DRAFT.pageId] });
+
+		const page = await deps.wikiStore.readPage(DRAFT.pageId);
+		expect(page.body).toContain("Trip zones latch faults");
+		expect(deps.wikiIndex.search("Trip zones")).toContainEqual(expect.objectContaining({ pageId: DRAFT.pageId }));
+		expect(await store.countProposals("pending_review")).toBe(0);
+		expect(await store.countProposals("published")).toBe(1);
+
+		await expect(
+			dispatch({ path: `/api/proposals/${proposalId}/approve`, method: "POST", body: {} }),
+		).rejects.toMatchObject({ status: 409 });
+	});
+
+	it("keeps the wiki untouched on rejection", async () => {
+		const proposalId = await fileProposal();
+
+		const rejected = await dispatch({
+			path: `/api/proposals/${proposalId}/reject`,
+			method: "POST",
+			body: { comment: "来源不足" },
+		});
+		expect(rejected.json()).toEqual({ rejected: true });
+
+		await expect(deps.wikiStore.readPage(DRAFT.pageId)).rejects.toThrow();
+		expect(await store.countProposals("rejected")).toBe(1);
+	});
+});
+
+describe("corpus excerpts", () => {
+	it("returns a window around the cited lines with context", async () => {
+		const response = await dispatch({
+			path: "/api/corpus/file?path=/corpus/NS800RT102x/manual.md&from=30&to=32",
+		});
+		expect(response.status).toBe(200);
+		const excerpt = response.json<{ startLine: number; citedFrom: number; lines: string[]; totalLines: number }>();
+		expect(excerpt.totalLines).toBe(60);
+		expect(excerpt.citedFrom).toBe(30);
+		expect(excerpt.startLine).toBe(18);
+		expect(excerpt.lines[0]).toBe("line 18");
+		expect(excerpt.lines.at(-1)).toBe("line 44");
+	});
+
+	it("rejects paths that escape the corpus", async () => {
+		await expect(
+			dispatch({ path: `/api/corpus/file?path=${encodeURIComponent("/corpus/../secret.txt")}` }),
+		).rejects.toMatchObject({ status: 400 });
+		await expect(dispatch({ path: "/api/corpus/file?path=/wiki/pages/index.md" })).rejects.toMatchObject({
+			status: 400,
+		});
+	});
+
+	it("404s a file the corpus does not contain", async () => {
+		await expect(dispatch({ path: "/api/corpus/file?path=/corpus/nope.md" })).rejects.toMatchObject({ status: 404 });
 	});
 });
 

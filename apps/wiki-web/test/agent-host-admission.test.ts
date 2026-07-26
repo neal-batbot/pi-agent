@@ -1,7 +1,8 @@
 import type { WikiRunEvent } from "@wiki-platform/contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
 	checkAdmission,
+	dispatchWikiChanges,
 	persistRunEvent,
 	QueueFullError,
 	SessionBusyError,
@@ -68,5 +69,49 @@ describe("event persistence outcomes", () => {
 			},
 		};
 		expect(await persistRunEvent(store, EVENT)).toBe("failed");
+	});
+});
+
+describe("wiki change dispatch", () => {
+	const DRAFT = {
+		pageId: "concept/x",
+		title: "X",
+		template: "concept",
+		reviewScopes: ["sdk"],
+		sources: [],
+		updatedAt: "2026-07-26T00:00:00.000Z",
+		body: "## Overview\n\nx",
+	};
+
+	it("files a proposal instead of committing when review is required", async () => {
+		const createWikiProposal = vi.fn(async (_input: unknown) => "proposal-1");
+		const result = await dispatchWikiChanges(
+			{
+				mode: "required",
+				store: { createWikiProposal },
+				wikiStore: {
+					readPage: async () => {
+						throw new Error("not published");
+					},
+				} as unknown as Parameters<typeof dispatchWikiChanges>[0]["wikiStore"],
+				wikiIndex: { revision: "rev-9" } as Parameters<typeof dispatchWikiChanges>[0]["wikiIndex"],
+				corpusRevision: "sha256:c",
+				packId: "pack",
+				packVersion: "0.1.0",
+			},
+			"run-1",
+			{ drafts: [DRAFT], deletedPageIds: ["concept/old"] },
+		);
+
+		expect(result).toEqual({ action: "proposed", proposalId: "proposal-1" });
+		const input = createWikiProposal.mock.calls[0][0] as {
+			rationale: string;
+			baseWikiRevision: string;
+			previousBodies: Map<string, string | null>;
+		};
+		expect(input.rationale).toBe("run run-1");
+		expect(input.baseWikiRevision).toBe("rev-9");
+		expect(input.previousBodies.get("concept/x")).toBeNull();
+		expect(input.previousBodies.get("concept/old")).toBeNull();
 	});
 });

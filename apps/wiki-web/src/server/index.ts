@@ -54,6 +54,9 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		wikiStore,
 		wikiIndex,
 		knowledgeSpaceId: config.knowledgeSpaceId,
+		reviewMode: config.reviewMode,
+		packId: PACK_ID,
+		packVersion: PACK_VERSION,
 	});
 
 	const deps: RouteDeps = {
@@ -63,6 +66,7 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		wikiStore,
 		wikiIndex,
 		corpusRevision,
+		corpusRoot: config.corpusRoot,
 		knowledgeSpaceId: config.knowledgeSpaceId,
 		models: gateway.models,
 		authMode: config.auth.mode,

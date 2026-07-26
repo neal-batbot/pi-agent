@@ -2,13 +2,13 @@ import { isFlowControlError } from "@wiki-platform/contracts";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import type { AttachmentSummary, PlatformApi, SettingsView, StoredMessage } from "../api.js";
+import type { AttachmentSummary, CorpusExcerpt, PlatformApi, SettingsView, StoredMessage } from "../api.js";
 import { renderMarkdownHtml } from "../markdown.js";
 import { showStreamingCursor, toolCardPresentation, toolTracePresentation } from "../presentation.js";
 import { type ChatState, type RunState, type ToolActivity, toolsFromRunEvents } from "../run-state.js";
 
 function renderMarkdown(text: string): ReturnType<typeof unsafeHTML> {
-	return unsafeHTML(renderMarkdownHtml(text));
+	return unsafeHTML(renderMarkdownHtml(text, { citations: true }));
 }
 
 /**
@@ -36,6 +36,7 @@ export class ChatView extends LitElement {
 	@state() private modelMenu?: SettingsView["models"];
 	@state() private attachments: AttachmentSummary[] = [];
 	@state() private attachmentError?: string;
+	@state() private peek?: { citation: string; excerpt?: CorpusExcerpt; error?: string };
 	private followTranscript = true;
 
 	override connectedCallback(): void {
@@ -72,10 +73,11 @@ export class ChatView extends LitElement {
 		const run = this.chat.run;
 		return html`
 			<div class="thread">
-				<div class="transcript" @scroll=${this.updateTranscriptFollow}>
+				<div class="transcript" @scroll=${this.updateTranscriptFollow} @click=${this.onTranscriptClick}>
 					${this.chat.messages.map((message) => this.renderMessage(message))} ${this.renderLiveAnswer(run)}
 					${this.renderError(run)} ${this.renderFeedback(run)}
 				</div>
+				${this.renderSourcePeek()}
 				${
 					this.atBottom
 						? nothing
@@ -281,6 +283,70 @@ export class ChatView extends LitElement {
 					}
 				</div>
 			</div>
+		`;
+	}
+
+	private readonly onTranscriptClick = (event: Event): void => {
+		const citation = (event.target as HTMLElement).closest<HTMLButtonElement>("button.citation");
+		if (!citation?.dataset.path) {
+			return;
+		}
+		void this.openPeek(
+			citation.textContent ?? citation.dataset.path,
+			citation.dataset.path,
+			citation.dataset.from ? Number(citation.dataset.from) : undefined,
+			citation.dataset.to ? Number(citation.dataset.to) : undefined,
+		);
+	};
+
+	private async openPeek(citation: string, path: string, from?: number, to?: number): Promise<void> {
+		this.peek = { citation };
+		try {
+			const excerpt = await this.api?.corpusFile(path, from, to);
+			if (this.peek?.citation === citation) {
+				this.peek = { citation, excerpt };
+			}
+		} catch (error) {
+			if (this.peek?.citation === citation) {
+				this.peek = { citation, error: error instanceof Error ? error.message : String(error) };
+			}
+		}
+	}
+
+	private renderSourcePeek(): TemplateResult | typeof nothing {
+		const peek = this.peek;
+		if (!peek) {
+			return nothing;
+		}
+		return html`
+			<aside class="source-peek" aria-label="源文片段">
+				<header class="source-peek-header">
+					<code>${peek.citation}</code>
+					<button type="button" class="source-peek-close" aria-label="关闭源文片段" @click=${() => {
+						this.peek = undefined;
+					}}>✕</button>
+				</header>
+				${peek.error ? html`<p class="source-peek-note">${peek.error}</p>` : nothing}
+				${
+					peek.excerpt
+						? html`
+							<div class="source-peek-body">
+								<pre>${peek.excerpt.lines.map((line, index) => {
+									const lineNo = peek.excerpt!.startLine + index;
+									const cited =
+										peek.excerpt!.citedFrom !== null &&
+										lineNo >= (peek.excerpt!.citedFrom ?? 0) &&
+										lineNo <= (peek.excerpt!.citedTo ?? peek.excerpt!.citedFrom ?? 0);
+									return html`<span class="source-line ${cited ? "cited" : ""}"><span class="source-line-no">${lineNo}</span>${line}\n</span>`;
+								})}</pre>
+							</div>
+							<footer class="source-peek-footer">共 ${peek.excerpt.totalLines} 行 · 语料只读</footer>
+						`
+						: peek.error
+							? nothing
+							: html`<p class="source-peek-note">正在读取…</p>`
+				}
+			</aside>
 		`;
 	}
 

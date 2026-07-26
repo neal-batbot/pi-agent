@@ -39,6 +39,34 @@ export interface AttachmentSummary {
 	readonly createdAt: string;
 }
 
+export interface ProposalSummary {
+	readonly id: string;
+	readonly title: string;
+	readonly rationale: string;
+	readonly status: string;
+	readonly corpusRevision: string;
+	readonly createdAt: string;
+	readonly pageCount: number;
+}
+
+export interface ProposalChangeView {
+	readonly id: string;
+	readonly pageId: string;
+	readonly kind: "create" | "update" | "delete";
+	readonly template: string;
+	readonly draft?: { title: string; template: string; sources: string[]; body: string };
+	readonly previousBody: string | null;
+}
+
+export interface CorpusExcerpt {
+	readonly path: string;
+	readonly totalLines: number;
+	readonly startLine: number;
+	readonly citedFrom: number | null;
+	readonly citedTo: number | null;
+	readonly lines: string[];
+}
+
 export interface SettingsView {
 	readonly account: { userId: string; authMode: "anonymous" | "barbot" };
 	readonly models: {
@@ -53,7 +81,7 @@ export interface SettingsView {
 export interface HealthView {
 	readonly corpusRevision: string;
 	readonly domainPack: { id: string; version: string };
-	readonly wiki: { revision?: string; sections: number };
+	readonly wiki: { revision?: string; sections: number; pendingProposals?: number };
 	readonly runtime: { runningAgents: number; capacity: number };
 }
 
@@ -102,6 +130,10 @@ export class PlatformApi {
 		return this.request("GET", `/api/sessions/${sessionId}`);
 	}
 
+	renameSession(sessionId: string, title: string): Promise<{ session: SessionSummary }> {
+		return this.request("PATCH", `/api/sessions/${sessionId}`, { title });
+	}
+
 	deleteSession(sessionId: string, immediate = false): Promise<{ deleted: boolean }> {
 		return this.request("DELETE", `/api/sessions/${sessionId}${immediate ? "?immediate=true" : ""}`);
 	}
@@ -136,6 +168,33 @@ export class PlatformApi {
 
 	deleteAttachment(sessionId: string, attachmentId: string): Promise<{ deleted: boolean }> {
 		return this.request("DELETE", `/api/sessions/${sessionId}/attachments/${attachmentId}`);
+	}
+
+	listProposals(): Promise<{ proposals: ProposalSummary[] }> {
+		return this.request("GET", "/api/proposals");
+	}
+
+	getProposal(proposalId: string): Promise<{ proposal: ProposalSummary; changes: ProposalChangeView[] }> {
+		return this.request("GET", `/api/proposals/${proposalId}`);
+	}
+
+	approveProposal(proposalId: string): Promise<{ published: boolean; committedPageIds: string[] }> {
+		return this.request("POST", `/api/proposals/${proposalId}/approve`, {});
+	}
+
+	rejectProposal(proposalId: string, comment = ""): Promise<{ rejected: boolean }> {
+		return this.request("POST", `/api/proposals/${proposalId}/reject`, comment ? { comment } : {});
+	}
+
+	corpusFile(filePath: string, from?: number, to?: number): Promise<CorpusExcerpt> {
+		const url = new URLSearchParams({ path: filePath });
+		if (from !== undefined) {
+			url.set("from", String(from));
+		}
+		if (to !== undefined) {
+			url.set("to", String(to));
+		}
+		return this.request("GET", `/api/corpus/file?${url.toString()}`);
 	}
 
 	getSettings(): Promise<SettingsView> {

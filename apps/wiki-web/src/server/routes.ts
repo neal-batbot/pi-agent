@@ -1,6 +1,9 @@
+import { readFile } from "node:fs/promises";
+import path from "node:path";
 import type { WikiRunEvent } from "@wiki-platform/contracts";
 import { PACK_ID, PACK_VERSION } from "@wiki-platform/pack-mcu-dsp";
 import type { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
+import { commitWikiChanges, type WikiDraft } from "@wiki-platform/worker";
 import { type AgentRunner, QueueFullError, SessionBusyError, UserBusyError } from "./agent-host.js";
 import {
 	type ApiRequestContext,
@@ -25,6 +28,8 @@ export interface RouteDeps {
 	readonly wikiStore: GitWikiStore;
 	readonly wikiIndex: WikiIndex;
 	readonly corpusRevision: string;
+	/** Filesystem root of the Raw Sources workspace, for cited-excerpt reads. */
+	readonly corpusRoot: string;
 	readonly knowledgeSpaceId: string;
 	/** Models a user may choose between, platform default first. */
 	readonly models: readonly { id: string; label: string }[];
@@ -66,7 +71,11 @@ export function healthRoute(deps: RouteDeps) {
 			ok: true,
 			corpusRevision: deps.corpusRevision,
 			domainPack: { id: PACK_ID, version: PACK_VERSION },
-			wiki: { revision: deps.wikiIndex.revision, sections: deps.wikiIndex.sectionCount },
+			wiki: {
+				revision: deps.wikiIndex.revision,
+				sections: deps.wikiIndex.sectionCount,
+				pendingProposals: await deps.store.countProposals("pending_review"),
+			},
 			runtime: { runningAgents: deps.host.runningCount, capacity: deps.host.capacity, runs: deps.host.metrics },
 		});
 		return true;
@@ -128,6 +137,14 @@ export function sessionRoutes(deps: RouteDeps) {
 			return true;
 		}
 
+		if (!action && context.method === "PATCH") {
+			const body = await readJson(context.request);
+			const title = requireString(body, "title", 200);
+			await deps.store.renameSession(userId, sessionId, title);
+			sendJson(context.response, 200, { session: { ...session, title } });
+			return true;
+		}
+
 		if (!action && context.method === "DELETE") {
 			// Immediate deletion is opt-in; the default keeps a seven-day recovery
 			// window, because a session is long-lived work and a misclick is common.
@@ -139,7 +156,7 @@ export function sessionRoutes(deps: RouteDeps) {
 
 		if (action === "messages" && context.method === "POST") {
 			// Ownership was already established by the getSession above.
-			return postMessage(context, deps, sessionId, userId);
+			return postMessage(context, deps, sessionId, userId, session.title);
 		}
 
 		if (action === "restore" && context.method === "POST") {
@@ -224,9 +241,16 @@ async function postMessage(
 	deps: RouteDeps,
 	sessionId: string,
 	userId: string,
+	sessionTitle: string,
 ): Promise<boolean> {
 	const body = await readJson(context.request);
 	const prompt = requireString(body, "content", 8000);
+
+	// The first question names the session: a navigator full of "新会话" tells
+	// the user nothing. A manual rename afterwards always wins.
+	if (sessionTitle === "新会话") {
+		await deps.store.renameSession(userId, sessionId, autoTitle(prompt));
+	}
 
 	enforceRateLimit(deps.limits?.messages, userId, "提问");
 
@@ -279,6 +303,11 @@ async function postMessage(
 /** The quota day boundary: midnight UTC, matching the ISO timestamps on runs. */
 function startOfUtcDayIso(now = new Date()): string {
 	return `${now.toISOString().slice(0, 10)}T00:00:00.000Z`;
+}
+
+function autoTitle(prompt: string): string {
+	const compact = prompt.replace(/\s+/g, " ").trim();
+	return compact.length > 32 ? `${compact.slice(0, 32)}…` : compact;
 }
 
 // -- runs ---------------------------------------------------------------------
@@ -349,6 +378,158 @@ async function streamRunEvents(
 	}
 
 	context.response.on("close", unsubscribe);
+}
+
+// -- wiki proposals -------------------------------------------------------------
+
+export function proposalRoutes(deps: RouteDeps) {
+	return async (context: ApiRequestContext): Promise<boolean> => {
+		const [api, resource, proposalId, action] = context.segments;
+		if (api !== "api" || resource !== "proposals") {
+			return false;
+		}
+		const userId = requireUser(context);
+
+		if (!proposalId && context.method === "GET") {
+			const status = context.url.searchParams.get("status") ?? "pending_review";
+			sendJson(context.response, 200, { proposals: await deps.store.listProposals(status) });
+			return true;
+		}
+
+		if (!proposalId) {
+			return false;
+		}
+
+		if (!action && context.method === "GET") {
+			const detail = await deps.store.getProposal(proposalId);
+			if (!detail) {
+				throw notFoundError("没有这个提案");
+			}
+			sendJson(context.response, 200, detail);
+			return true;
+		}
+
+		if (action === "approve" && context.method === "POST") {
+			return approveProposal(context, deps, proposalId, userId);
+		}
+
+		if (action === "reject" && context.method === "POST") {
+			const body = await readJson(context.request);
+			if (!(await deps.store.transitionProposal(proposalId, "pending_review", "rejected"))) {
+				throw new HttpError(409, "ALREADY_DECIDED", "这个提案已被处理过。");
+			}
+			await deps.store.recordReviewDecisions(
+				proposalId,
+				userId,
+				"reject",
+				optionalString(body, "comment", 2000) ?? "",
+			);
+			logEvent("wiki_proposal_rejected", { proposalId, reviewerId: userId });
+			sendJson(context.response, 200, { rejected: true });
+			return true;
+		}
+
+		return false;
+	};
+}
+
+async function approveProposal(
+	context: ApiRequestContext,
+	deps: RouteDeps,
+	proposalId: string,
+	userId: string,
+): Promise<boolean> {
+	const detail = await deps.store.getProposal(proposalId);
+	if (!detail) {
+		throw notFoundError("没有这个提案");
+	}
+	// Claiming the proposal first makes double-approval a 409 instead of a
+	// double git commit when two reviewers race.
+	if (!(await deps.store.transitionProposal(proposalId, "pending_review", "accepted"))) {
+		throw new HttpError(409, "ALREADY_DECIDED", "这个提案已被处理过。");
+	}
+
+	try {
+		const result = await commitWikiChanges({
+			changes: {
+				drafts: detail.changes.filter((change) => change.draft).map((change) => change.draft as WikiDraft),
+				deletedPageIds: detail.changes.filter((change) => change.kind === "delete").map((change) => change.pageId),
+			},
+			wikiStore: deps.wikiStore,
+			wikiIndex: deps.wikiIndex,
+			corpusRevision: detail.proposal.corpusRevision,
+		});
+		await deps.store.transitionProposal(proposalId, "accepted", "published");
+		await deps.store.recordReviewDecisions(proposalId, userId, "accept", "");
+		logEvent("wiki_proposal_published", { proposalId, reviewerId: userId, pages: result.committedPageIds });
+		sendJson(context.response, 200, { published: true, committedPageIds: result.committedPageIds });
+		return true;
+	} catch (error) {
+		// The commit failed; hand the proposal back to the queue instead of
+		// leaving it stuck in a half-approved state.
+		await deps.store.transitionProposal(proposalId, "accepted", "pending_review");
+		throw error;
+	}
+}
+
+// -- corpus excerpts ------------------------------------------------------------
+
+/** Context shown around a cited range, and the hard cap on one excerpt. */
+const EXCERPT_CONTEXT_LINES = 12;
+const EXCERPT_MAX_LINES = 300;
+
+export function corpusRoutes(deps: RouteDeps) {
+	return async (context: ApiRequestContext): Promise<boolean> => {
+		if (context.segments.join("/") !== "api/corpus/file" || context.method !== "GET") {
+			return false;
+		}
+		requireUser(context);
+
+		const virtualPath = context.url.searchParams.get("path") ?? "";
+		if (!virtualPath.startsWith("/corpus/")) {
+			throw badRequest("只能读取 /corpus 下的文件");
+		}
+		const corpusRoot = path.resolve(deps.corpusRoot);
+		const resolved = path.resolve(corpusRoot, virtualPath.slice("/corpus/".length));
+		if (resolved !== corpusRoot && !resolved.startsWith(corpusRoot + path.sep)) {
+			throw badRequest("路径越界");
+		}
+
+		let content: string;
+		try {
+			content = await readFile(resolved, "utf8");
+		} catch {
+			throw notFoundError("语料中没有这个文件");
+		}
+
+		const lines = content.replace(/\r\n/g, "\n").split("\n");
+		const citedFrom = parsePositiveInt(context.url.searchParams.get("from"));
+		const citedTo = parsePositiveInt(context.url.searchParams.get("to")) ?? citedFrom;
+		const start = Math.max(1, (citedFrom ?? 1) - EXCERPT_CONTEXT_LINES);
+		const end = Math.min(
+			lines.length,
+			(citedTo ?? Math.min(lines.length, EXCERPT_MAX_LINES)) + EXCERPT_CONTEXT_LINES,
+		);
+		const capped = Math.min(end, start + EXCERPT_MAX_LINES - 1);
+
+		sendJson(context.response, 200, {
+			path: virtualPath,
+			totalLines: lines.length,
+			startLine: start,
+			citedFrom: citedFrom ?? null,
+			citedTo: citedTo ?? null,
+			lines: lines.slice(start - 1, capped),
+		});
+		return true;
+	};
+}
+
+function parsePositiveInt(value: string | null): number | undefined {
+	if (!value) {
+		return undefined;
+	}
+	const parsed = Number.parseInt(value, 10);
+	return Number.isInteger(parsed) && parsed > 0 ? parsed : undefined;
 }
 
 // -- settings -----------------------------------------------------------------
@@ -435,5 +616,13 @@ export function wikiRoutes(deps: RouteDeps) {
 }
 
 export function allRoutes(deps: RouteDeps) {
-	return [healthRoute(deps), sessionRoutes(deps), runRoutes(deps), settingsRoutes(deps), wikiRoutes(deps)];
+	return [
+		healthRoute(deps),
+		sessionRoutes(deps),
+		runRoutes(deps),
+		settingsRoutes(deps),
+		proposalRoutes(deps),
+		corpusRoutes(deps),
+		wikiRoutes(deps),
+	];
 }

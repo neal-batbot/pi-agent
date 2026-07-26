@@ -1,6 +1,27 @@
 import type { RunOutcome, RunUsage, WikiRunEvent } from "@wiki-platform/contracts";
 import { isWikiRunEvent, newId, nowIso } from "@wiki-platform/contracts";
 import type { WikiDb } from "@wiki-platform/db";
+import type { WikiDraft } from "@wiki-platform/worker";
+
+export interface ProposalSummary {
+	readonly id: string;
+	readonly title: string;
+	readonly rationale: string;
+	readonly status: string;
+	readonly corpusRevision: string;
+	readonly createdAt: string;
+	readonly pageCount: number;
+}
+
+export interface ProposalChange {
+	readonly id: string;
+	readonly pageId: string;
+	readonly kind: "create" | "update" | "delete";
+	readonly template: string;
+	/** The full draft for create/update; absent for a delete. */
+	readonly draft?: WikiDraft;
+	readonly previousBody: string | null;
+}
 
 export interface SessionRecord {
 	readonly id: string;
@@ -445,6 +466,161 @@ export class PlatformStore {
 		return changed > 0;
 	}
 
+	// -- wiki proposals -----------------------------------------------------------
+
+	/**
+	 * Files one run's Wiki changes as a proposal awaiting human review.
+	 *
+	 * Nothing touches the published Wiki here: the drafts are stored verbatim on
+	 * `proposed_page_changes` and only an approval turns them into git commits.
+	 */
+	async createWikiProposal(input: {
+		readonly title: string;
+		readonly rationale: string;
+		readonly packId: string;
+		readonly packVersion: string;
+		readonly corpusRevision: string;
+		readonly baseWikiRevision: string;
+		readonly drafts: readonly WikiDraft[];
+		readonly deletedPageIds: readonly string[];
+		/** Current published body per changed pageId; null means a brand-new page. */
+		readonly previousBodies: ReadonlyMap<string, string | null>;
+	}): Promise<string> {
+		const proposalId = newId();
+		const at = nowIso();
+		await this.db.transaction(async (tx) => {
+			const batchId = newId();
+			await tx.execute(
+				"INSERT INTO proposal_batches (id, knowledge_space_id, title, created_at) VALUES ($1, $2, $3, $4)",
+				[batchId, this.knowledgeSpaceId, input.title, at],
+			);
+			await tx.execute(
+				`INSERT INTO wiki_proposals (id, batch_id, knowledge_space_id, domain_pack_id, domain_pack_version,
+				 title, rationale, base_wiki_revision, corpus_revision, status, created_at)
+				 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending_review', $10)`,
+				[
+					proposalId,
+					batchId,
+					this.knowledgeSpaceId,
+					input.packId,
+					input.packVersion,
+					input.title,
+					input.rationale,
+					input.baseWikiRevision,
+					input.corpusRevision,
+					at,
+				],
+			);
+			for (const draft of input.drafts) {
+				const previous = input.previousBodies.get(draft.pageId) ?? null;
+				await tx.execute(
+					`INSERT INTO proposed_page_changes (id, proposal_id, page_id, template_id, kind, diff, proposed_content, review_scope_ids_json)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+					[
+						newId(),
+						proposalId,
+						draft.pageId,
+						draft.template,
+						previous === null ? "create" : "update",
+						JSON.stringify({ previous }),
+						JSON.stringify(draft),
+						JSON.stringify(draft.reviewScopes),
+					],
+				);
+			}
+			for (const pageId of input.deletedPageIds) {
+				await tx.execute(
+					`INSERT INTO proposed_page_changes (id, proposal_id, page_id, template_id, kind, diff, proposed_content, review_scope_ids_json)
+					 VALUES ($1, $2, $3, 'none', 'delete', $4, '', '[]')`,
+					[newId(), proposalId, pageId, JSON.stringify({ previous: input.previousBodies.get(pageId) ?? null })],
+				);
+			}
+		});
+		return proposalId;
+	}
+
+	async listProposals(status = "pending_review"): Promise<ProposalSummary[]> {
+		const rows = await this.db.query(
+			`SELECT p.id, p.title, p.rationale, p.status, p.corpus_revision, p.created_at,
+			        (SELECT COUNT(*) FROM proposed_page_changes c WHERE c.proposal_id = p.id) AS page_count
+			 FROM wiki_proposals p
+			 WHERE p.knowledge_space_id = $1 AND p.status = $2
+			 ORDER BY p.created_at DESC`,
+			[this.knowledgeSpaceId, status],
+		);
+		return rows.map(toProposalSummary);
+	}
+
+	async getProposal(
+		proposalId: string,
+	): Promise<{ proposal: ProposalSummary; changes: ProposalChange[] } | undefined> {
+		const row = await this.db.queryOne(
+			`SELECT p.id, p.title, p.rationale, p.status, p.corpus_revision, p.created_at,
+			        (SELECT COUNT(*) FROM proposed_page_changes c WHERE c.proposal_id = p.id) AS page_count
+			 FROM wiki_proposals p WHERE p.id = $1 AND p.knowledge_space_id = $2`,
+			[proposalId, this.knowledgeSpaceId],
+		);
+		if (!row) {
+			return undefined;
+		}
+		const changeRows = await this.db.query(
+			"SELECT id, page_id, template_id, kind, diff, proposed_content FROM proposed_page_changes WHERE proposal_id = $1 ORDER BY page_id",
+			[proposalId],
+		);
+		return {
+			proposal: toProposalSummary(row),
+			changes: changeRows.map((change) => ({
+				id: String(change.id),
+				pageId: String(change.page_id),
+				kind: change.kind === "delete" ? "delete" : change.kind === "create" ? "create" : "update",
+				template: String(change.template_id),
+				draft: change.kind === "delete" ? undefined : (JSON.parse(String(change.proposed_content)) as WikiDraft),
+				previousBody: (JSON.parse(String(change.diff)) as { previous: string | null }).previous,
+			})),
+		};
+	}
+
+	async countProposals(status = "pending_review"): Promise<number> {
+		const row = await this.db.queryOne(
+			"SELECT COUNT(*) AS total FROM wiki_proposals WHERE knowledge_space_id = $1 AND status = $2",
+			[this.knowledgeSpaceId, status],
+		);
+		return Number(row?.total ?? 0);
+	}
+
+	/** Atomic status transition; false means another reviewer got there first. */
+	async transitionProposal(proposalId: string, from: string, to: string): Promise<boolean> {
+		const changed = await this.db.execute(
+			"UPDATE wiki_proposals SET status = $1 WHERE id = $2 AND status = $3 AND knowledge_space_id = $4",
+			[to, proposalId, from, this.knowledgeSpaceId],
+		);
+		return changed > 0;
+	}
+
+	/** One decision row per page change, the audit trail behind a verdict. */
+	async recordReviewDecisions(
+		proposalId: string,
+		reviewerId: string,
+		decision: "accept" | "reject",
+		comment: string,
+	): Promise<void> {
+		const changeRows = await this.db.query(
+			"SELECT id, review_scope_ids_json FROM proposed_page_changes WHERE proposal_id = $1",
+			[proposalId],
+		);
+		const at = nowIso();
+		await this.db.transaction(async (tx) => {
+			for (const change of changeRows) {
+				const scopes = JSON.parse(String(change.review_scope_ids_json ?? "[]")) as string[];
+				await tx.execute(
+					`INSERT INTO review_decisions (id, proposal_id, page_change_id, reviewer_id, review_scope_id, decision, comment, decided_at)
+					 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+					[newId(), proposalId, String(change.id), reviewerId, scopes[0] ?? "default", decision, comment, at],
+				);
+			}
+		});
+	}
+
 	// -- user settings ----------------------------------------------------------
 
 	async getUserSettings(userId: string): Promise<{ modelId?: string }> {
@@ -476,6 +652,18 @@ export class PlatformStore {
 			);
 		});
 	}
+}
+
+function toProposalSummary(row: Record<string, unknown>): ProposalSummary {
+	return {
+		id: String(row.id),
+		title: String(row.title),
+		rationale: String(row.rationale),
+		status: String(row.status),
+		corpusRevision: String(row.corpus_revision),
+		createdAt: String(row.created_at),
+		pageCount: Number(row.page_count ?? 0),
+	};
 }
 
 function parseEventPayload(payload: unknown): unknown {

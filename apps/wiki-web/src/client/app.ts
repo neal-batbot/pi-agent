@@ -2,6 +2,7 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { state } from "lit/decorators.js";
 import { type HealthView, PlatformApi, type SessionSummary } from "./api.js";
 import "./components/chat-view.js";
+import "./components/review-view.js";
 import "./components/settings-view.js";
 import "./components/wiki-browser.js";
 import {
@@ -13,18 +14,27 @@ import {
 } from "./run-state.js";
 import { presentSessions, relativeSessionTime } from "./session-presentation.js";
 import { RunStream } from "./sse-client.js";
-import { chatStyles, settingsStyles, shellStyles, themeStyles, wikiStyles, workbenchStyles } from "./styles.js";
+import {
+	chatStyles,
+	reviewStyles,
+	settingsStyles,
+	shellStyles,
+	themeStyles,
+	wikiStyles,
+	workbenchStyles,
+} from "./styles.js";
 
-type Workspace = "chat" | "wiki" | "settings";
+type Workspace = "chat" | "wiki" | "review" | "settings";
 
 const WORKSPACE_LABELS: Record<Workspace, string> = {
 	chat: "问答工作台",
 	wiki: "知识库",
+	review: "评审",
 	settings: "设置",
 };
 
 /** The compact topbar cycles workspaces in this order. */
-const WORKSPACE_CYCLE: readonly Workspace[] = ["chat", "wiki", "settings"];
+const WORKSPACE_CYCLE: readonly Workspace[] = ["chat", "wiki", "review", "settings"];
 
 const NAVIGATOR_WIDTH_KEY = "wiki.navigatorWidth";
 const NAVIGATOR_WIDTH_DEFAULT = 320;
@@ -88,6 +98,7 @@ export class WikiApp extends LitElement {
 	@state() private railCollapsed = false;
 	@state() private focusMode = false;
 	@state() private navigatorWidth = NAVIGATOR_WIDTH_DEFAULT;
+	@state() private titleDraft?: string;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
@@ -171,6 +182,9 @@ export class WikiApp extends LitElement {
 		if (this.workspace === "wiki") {
 			return html`<wiki-browser .api=${this.api}></wiki-browser>`;
 		}
+		if (this.workspace === "review") {
+			return html`<wiki-review .api=${this.api} .onDecided=${() => void this.refreshHealth()}></wiki-review>`;
+		}
 		if (this.workspace === "settings") {
 			return html`<wiki-settings .api=${this.api} .health=${this.health} .onBack=${() => this.switchTo("chat")}></wiki-settings>`;
 		}
@@ -227,6 +241,14 @@ export class WikiApp extends LitElement {
 					<button type="button" aria-current=${this.workspace === "wiki" ? "page" : nothing} @click=${() => this.switchTo("wiki")}>
 						<span aria-hidden="true">▤</span>知识库
 						${this.health && this.health.wiki.sections > 0 ? html`<small class="rail-count">${this.health.wiki.sections}</small>` : nothing}
+					</button>
+					<button type="button" aria-current=${this.workspace === "review" ? "page" : nothing} @click=${() => this.switchTo("review")}>
+						<span aria-hidden="true">☑</span>评审
+						${
+							this.health?.wiki.pendingProposals
+								? html`<small class="rail-count pending">${this.health.wiki.pendingProposals}</small>`
+								: nothing
+						}
 					</button>
 				</nav>
 				<button type="button" class="rail-settings" aria-current=${this.workspace === "settings" ? "page" : nothing} @click=${() => this.switchTo("settings")}>
@@ -316,7 +338,7 @@ export class WikiApp extends LitElement {
 		}
 		return html`
 			<main class="main-panel">
-				<header class="main-header"><div><span class="eyebrow">当前会话</span><h1>${this.currentSession?.title || "未命名会话"}</h1></div><div class="main-actions"><button type="button" class="mobile-only" @click=${() => {
+				<header class="main-header"><div><span class="eyebrow">当前会话</span>${this.renderSessionTitle()}</div><div class="main-actions"><button type="button" class="mobile-only" @click=${() => {
 					this.navigatorOpen = true;
 				}}>会话</button><button type="button" class="danger-action" @click=${() => this.deleteCurrentSession()}>删除</button></div></header>
 				<wiki-chat .chat=${this.chat} .api=${this.api} .sessionId=${this.currentSessionId} .busy=${this.busy} .onSend=${(content: string) => this.send(content)} .onAbort=${() => this.abort()}></wiki-chat>
@@ -326,6 +348,46 @@ export class WikiApp extends LitElement {
 
 	private get currentSession(): SessionSummary | undefined {
 		return this.sessions.find((session) => session.id === this.currentSessionId);
+	}
+
+	private renderSessionTitle(): TemplateResult {
+		if (this.titleDraft === undefined) {
+			return html`<h1 class="session-title" title="点击重命名" @click=${() => {
+				this.titleDraft = this.currentSession?.title ?? "";
+			}}>${this.currentSession?.title || "未命名会话"}</h1>`;
+		}
+		return html`<input
+			class="session-title-input"
+			aria-label="会话标题"
+			.value=${this.titleDraft}
+			@input=${(event: Event) => {
+				this.titleDraft = (event.target as HTMLInputElement).value;
+			}}
+			@keydown=${(event: KeyboardEvent) => {
+				if (event.key === "Enter") {
+					void this.commitTitle();
+				}
+				if (event.key === "Escape") {
+					this.titleDraft = undefined;
+				}
+			}}
+			@blur=${() => void this.commitTitle()}
+		/>`;
+	}
+
+	private async commitTitle(): Promise<void> {
+		const sessionId = this.currentSessionId;
+		const title = this.titleDraft?.trim();
+		this.titleDraft = undefined;
+		if (!sessionId || !title || title === this.currentSession?.title) {
+			return;
+		}
+		try {
+			await this.api.renameSession(sessionId, title);
+			await this.refreshSessions();
+		} catch (error) {
+			this.notice = error instanceof Error ? error.message : String(error);
+		}
 	}
 
 	private switchTo(workspace: Workspace): void {
@@ -349,6 +411,14 @@ export class WikiApp extends LitElement {
 		this.sessions = (await this.api.listSessions()).sessions;
 	}
 
+	private async refreshHealth(): Promise<void> {
+		try {
+			this.health = await this.api.health();
+		} catch {
+			// The badge simply keeps its last value.
+		}
+	}
+
 	private async createSession(): Promise<void> {
 		const created = await this.api.createSession();
 		await this.refreshSessions();
@@ -359,6 +429,7 @@ export class WikiApp extends LitElement {
 		this.stopFollowing();
 		this.currentSessionId = sessionId;
 		this.navigatorOpen = false;
+		this.titleDraft = undefined;
 		const loaded = await this.api.getSession(sessionId);
 		if (this.currentSessionId !== sessionId) {
 			return;
@@ -401,6 +472,8 @@ export class WikiApp extends LitElement {
 				return;
 			}
 			this.follow(runId, sessionId);
+			// The first question may have auto-titled the session.
+			void this.refreshSessions();
 		} catch (error) {
 			if (this.currentSessionId !== sessionId) {
 				return;
@@ -474,7 +547,15 @@ function injectStyles(): void {
 	}
 	stylesInjected = true;
 	const element = document.createElement("style");
-	element.textContent = [themeStyles, shellStyles, workbenchStyles, chatStyles, wikiStyles, settingsStyles]
+	element.textContent = [
+		themeStyles,
+		shellStyles,
+		workbenchStyles,
+		chatStyles,
+		wikiStyles,
+		settingsStyles,
+		reviewStyles,
+	]
 		.map((sheet) => sheet.cssText)
 		.join("\n");
 	document.head.append(element);

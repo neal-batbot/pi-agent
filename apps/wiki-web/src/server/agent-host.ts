@@ -21,6 +21,13 @@ export interface AgentHostOptions {
 	readonly wikiStore: GitWikiStore;
 	readonly wikiIndex: WikiIndex;
 	readonly knowledgeSpaceId: string;
+	/**
+	 * "required" files the Agent's Wiki edits as proposals for human review;
+	 * "direct" commits them straight to the published Wiki.
+	 */
+	readonly reviewMode: "direct" | "required";
+	readonly packId: string;
+	readonly packVersion: string;
 	/** Simultaneously running turns. Six is the design's launch safeguard. */
 	readonly maxConcurrentRuns?: number;
 }
@@ -246,29 +253,37 @@ export class AgentHost implements AgentRunner {
 	}
 
 	/**
-	 * Commits the turn's Wiki edits off the run's critical path.
+	 * Handles the turn's Wiki edits off the run's critical path.
 	 *
-	 * Drafts were validated inside the turn; what remains is the git commit, which
-	 * `GitWikiStore` serializes platform-wide. Running it here means a run stops
-	 * holding its concurrency slot while other runs' commits drain. A failure
-	 * cannot be surfaced into the already-finished run, so it is logged with the
-	 * page ids — the draft content is reproducible from the transcript.
+	 * Drafts were validated inside the turn; what remains is either the git
+	 * commit (direct mode, serialized platform-wide) or filing a proposal for
+	 * human review (required mode). A failure cannot be surfaced into the
+	 * already-finished run, so it is logged with the page ids — the draft
+	 * content is reproducible from the transcript.
 	 */
 	private scheduleWikiCommit(runId: string, changes: CollectedWikiChanges): void {
 		if (changes.drafts.length === 0 && changes.deletedPageIds.length === 0) {
 			return;
 		}
-		void commitWikiChanges({
+		void dispatchWikiChanges(
+			{
+				mode: this.options.reviewMode,
+				store: this.options.store,
+				wikiStore: this.options.wikiStore,
+				wikiIndex: this.options.wikiIndex,
+				corpusRevision: this.options.corpusRevision,
+				packId: this.options.packId,
+				packVersion: this.options.packVersion,
+			},
+			runId,
 			changes,
-			wikiStore: this.options.wikiStore,
-			wikiIndex: this.options.wikiIndex,
-			corpusRevision: this.options.corpusRevision,
-		})
+		)
 			.then((result) =>
-				logEvent("wiki_writeback_committed", {
+				logEvent(result.action === "proposed" ? "wiki_proposal_created" : "wiki_writeback_committed", {
 					runId,
-					pages: result.committedPageIds,
-					deleted: result.deletedPageIds,
+					pages: changes.drafts.map((draft) => draft.pageId),
+					deleted: changes.deletedPageIds,
+					proposalId: result.proposalId,
 				}),
 			)
 			.catch((error) =>
@@ -354,6 +369,77 @@ function isDuplicateEventError(error: unknown): boolean {
 	return (
 		typeof cause === "object" && cause !== null && "code" in cause && (cause as { code?: unknown }).code === "23505"
 	);
+}
+
+export interface WikiDispatchContext {
+	readonly mode: "direct" | "required";
+	readonly store: Pick<PlatformStore, "createWikiProposal">;
+	readonly wikiStore: GitWikiStore;
+	readonly wikiIndex: WikiIndex;
+	readonly corpusRevision: string;
+	readonly packId: string;
+	readonly packVersion: string;
+}
+
+export interface WikiDispatchResult {
+	readonly action: "committed" | "proposed";
+	readonly proposalId?: string;
+	readonly committedPageIds?: readonly string[];
+}
+
+/**
+ * Routes a run's validated Wiki changes to their destination: straight into
+ * the published Wiki in direct mode, or into the review queue in required
+ * mode. The previous published body of each touched page is captured with the
+ * proposal so a reviewer sees what an approval would replace.
+ */
+export async function dispatchWikiChanges(
+	context: WikiDispatchContext,
+	runId: string,
+	changes: CollectedWikiChanges,
+): Promise<WikiDispatchResult> {
+	if (context.mode === "direct") {
+		const result = await commitWikiChanges({
+			changes,
+			wikiStore: context.wikiStore,
+			wikiIndex: context.wikiIndex,
+			corpusRevision: context.corpusRevision,
+		});
+		return { action: "committed", committedPageIds: result.committedPageIds };
+	}
+
+	const touchedPageIds = [...changes.drafts.map((draft) => draft.pageId), ...changes.deletedPageIds];
+	const previousBodies = new Map<string, string | null>();
+	for (const pageId of touchedPageIds) {
+		previousBodies.set(pageId, await previousBodyOf(context.wikiStore, pageId));
+	}
+
+	const proposalId = await context.store.createWikiProposal({
+		title: proposalTitle(changes),
+		rationale: `run ${runId}`,
+		packId: context.packId,
+		packVersion: context.packVersion,
+		corpusRevision: context.corpusRevision,
+		baseWikiRevision: context.wikiIndex.revision ?? "",
+		drafts: changes.drafts,
+		deletedPageIds: changes.deletedPageIds,
+		previousBodies,
+	});
+	return { action: "proposed", proposalId };
+}
+
+async function previousBodyOf(wikiStore: GitWikiStore, pageId: string): Promise<string | null> {
+	try {
+		return (await wikiStore.readPage(pageId)).body;
+	} catch {
+		return null;
+	}
+}
+
+function proposalTitle(changes: CollectedWikiChanges): string {
+	const first = changes.drafts[0]?.title ?? changes.deletedPageIds[0] ?? "Wiki 变更";
+	const total = changes.drafts.length + changes.deletedPageIds.length;
+	return total > 1 ? `${first} 等 ${total} 页变更` : first;
 }
 
 /** Tells the Agent where the user's attached files are mounted. */
