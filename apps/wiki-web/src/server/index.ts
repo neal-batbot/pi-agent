@@ -13,6 +13,7 @@ import { allRoutes, type RouteDeps } from "./routes.js";
 import { RunEventBus } from "./sse.js";
 import { serveStatic } from "./static-assets.js";
 import { PlatformStore } from "./store.js";
+import { createWikiReader } from "./wiki-reader.js";
 
 export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	mkdirSync(config.dataDir, { recursive: true });
@@ -39,10 +40,7 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		bus,
 		gateway,
 		retrieval: retrieval.client,
-		wiki: {
-			search: (query, limit) => wikiIndex.search(query, limit),
-			readPage: (pageId, revision) => wikiStore.readPage(pageId, revision),
-		},
+		wiki: createWikiReader(wikiStore, wikiIndex),
 		corpusRevision: retrieval.corpusRevision,
 		knowledgeSpaceId: config.knowledgeSpaceId,
 	});

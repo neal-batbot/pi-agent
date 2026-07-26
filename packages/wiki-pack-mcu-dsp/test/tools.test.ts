@@ -37,7 +37,7 @@ async function call(
 }
 
 describe("tool surface", () => {
-	it("registers exactly the seven contracted tools", () => {
+	it("registers exactly the contracted tools", () => {
 		const { tools } = toolsFor();
 		expect(tools.map((tool) => tool.name).sort()).toEqual([...KNOWLEDGE_TOOL_NAMES].sort());
 	});
@@ -287,6 +287,94 @@ describe("wiki tools", () => {
 		const { result } = await call(byName.get("search_wiki")!, { query: "ADC trigger source" });
 		expect(host.signals[0].topic).toBe("adc-trigger-source");
 		expect(textOf(result)).toContain("search_evidence");
+	});
+});
+
+describe("write_wiki_page", () => {
+	function validParams(overrides: Record<string, unknown> = {}) {
+		return {
+			pageId: "concept/adc",
+			title: "ADC overview",
+			template: "concept",
+			body: "## Overview\n\nThe ADC converts analog inputs.\n\n## Sources\n\n- NS800RT102x_DevKit/datasheet.md",
+			sources: ["NS800RT102x_DevKit/datasheet.md"],
+			...overrides,
+		};
+	}
+
+	it("commits a well-formed page through host.wiki.writePage", async () => {
+		const { host, byName } = toolsFor();
+		const { envelope } = await call(byName.get("write_wiki_page")!, validParams());
+
+		expect(envelope.ok).toBe(true);
+		expect(host.writtenPages).toHaveLength(1);
+		expect(host.writtenPages[0].pageId).toBe("concept/adc");
+		expect(host.writtenPages[0].body).toContain("The ADC converts analog inputs.");
+	});
+
+	it("fills corpusRevision and updatedAt from the host, not the model", async () => {
+		const { host, byName } = toolsFor();
+		// The model has no way to pass corpusRevision/updatedAt: the schema doesn't
+		// accept them as parameters, so this proves they can only come from host.
+		await call(byName.get("write_wiki_page")!, validParams());
+
+		expect(host.writtenPages[0].frontmatter.corpusRevision).toBe(host.corpusRevision);
+		expect(host.writtenPages[0].frontmatter.updatedAt).toBe(host.now());
+	});
+
+	it("rejects a page missing a section its template requires", async () => {
+		const { host, byName } = toolsFor();
+		const { envelope } = await call(
+			byName.get("write_wiki_page")!,
+			validParams({ body: "Just some prose with no headings at all." }),
+		);
+
+		expect(envelope.ok).toBe(false);
+		expect(envelope.error?.code).toBe("INVALID_REQUEST");
+		expect(envelope.error?.message).toContain("MISSING_SECTION");
+		expect(host.writtenPages).toHaveLength(0);
+	});
+
+	it("rejects a template the Domain Pack does not declare", async () => {
+		const { host, byName } = toolsFor();
+		const { envelope } = await call(byName.get("write_wiki_page")!, validParams({ template: "not-a-real-template" }));
+
+		expect(envelope.ok).toBe(false);
+		expect(envelope.error?.code).toBe("INVALID_REQUEST");
+		expect(envelope.error?.message).toContain("UNKNOWN_TEMPLATE");
+		expect(host.writtenPages).toHaveLength(0);
+	});
+
+	it("rejects a target-specific template missing its required target key", async () => {
+		const { host, byName } = toolsFor();
+		const { envelope } = await call(
+			byName.get("write_wiki_page")!,
+			validParams({
+				pageId: "model/ns800rt1025",
+				template: "model",
+				body: "## Overview\n\nBody.\n\n## Sources\n\n- a.md\n\n## Open questions\n\nNone.",
+			}),
+		);
+
+		expect(envelope.ok).toBe(false);
+		expect(envelope.error?.message).toContain("MISSING_FRONTMATTER_KEY");
+		expect(host.writtenPages).toHaveLength(0);
+	});
+
+	it("accepts a target-specific template once target is supplied", async () => {
+		const { host, byName } = toolsFor();
+		const { envelope } = await call(
+			byName.get("write_wiki_page")!,
+			validParams({
+				pageId: "model/ns800rt1025",
+				template: "model",
+				target: "NS800RT1025",
+				body: "## Overview\n\nBody.\n\n## Sources\n\n- a.md\n\n## Open questions\n\nNone.",
+			}),
+		);
+
+		expect(envelope.ok).toBe(true);
+		expect(host.writtenPages[0].frontmatter.target).toBe("NS800RT1025");
 	});
 });
 

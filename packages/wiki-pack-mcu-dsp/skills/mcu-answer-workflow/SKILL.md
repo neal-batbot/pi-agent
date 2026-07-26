@@ -28,6 +28,14 @@ Answer in the language the user wrote in.
 6. **Check the evidence fits.** Every citation must be for the confirmed family,
    model, document revision and SDK version.
 7. **Answer with citations**, or call `report_unresolved`.
+8. **Write it to the Wiki when it is worth keeping.** If the evidence was solid
+   and the conclusion is stable — not merely "good enough for this one answer" —
+   call `write_wiki_page` so the next person asking a related question benefits
+   from it too. Use the `concept` template for a general answer, `model` or
+   `family` for something specific to one target, and update `open-questions`
+   instead of overwriting a page when your evidence conflicts with what it says.
+   Do not write a page for something you are still unsure about — `unresolved`
+   is the honest outcome, not a half-written page.
 
 ## Which source settles which fact
 

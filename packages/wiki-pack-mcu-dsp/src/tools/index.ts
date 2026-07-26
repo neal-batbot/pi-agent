@@ -7,7 +7,7 @@ import {
 } from "./evidence-tools.js";
 import { createReportUnresolvedTool } from "./report-unresolved.js";
 import { createResolveTargetTool } from "./resolve-target.js";
-import { createReadWikiPageTool, createSearchWikiTool } from "./wiki-tools.js";
+import { createReadWikiPageTool, createSearchWikiTool, createWriteWikiPageTool } from "./wiki-tools.js";
 
 export * from "./evidence-tools.js";
 export * from "./report-unresolved.js";
@@ -27,6 +27,7 @@ export function createMcuDspTools(host: PackHost) {
 		createResolveTargetTool(host),
 		createSearchWikiTool(host),
 		createReadWikiPageTool(host),
+		createWriteWikiPageTool(host),
 		createSearchEvidenceTool(host),
 		createReadEvidenceRangeTool(host),
 		createGetDependencyContextTool(host),

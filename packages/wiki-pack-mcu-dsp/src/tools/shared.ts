@@ -10,7 +10,7 @@ import {
 } from "@wiki-platform/contracts";
 import { RetrievalError, type SearchHit } from "@wiki-platform/retrieval-client";
 import type { PackHost } from "../host.js";
-import { TargetRequiredError } from "../host.js";
+import { TargetRequiredError, WikiTemplateValidationError } from "../host.js";
 import { normalizeSourceType, PACK_ID, PACK_VERSION } from "../source-authority.js";
 
 export type ToolEnvelopeResult = AgentToolResult<ToolResponseEnvelope>;
@@ -66,6 +66,9 @@ function toToolError(error: unknown): ToolError {
 				"Call resolve_target with the device the user named, then ask them to confirm any ambiguous version",
 			],
 		};
+	}
+	if (error instanceof WikiTemplateValidationError) {
+		return { code: "INVALID_REQUEST", message: error.message };
 	}
 	if (error instanceof RetrievalError) {
 		const suggestions = error.suggestions;

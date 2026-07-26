@@ -48,6 +48,7 @@ export default function (pi: ExtensionAPI): void {
 		wiki: {
 			search: () => [],
 			readPage: () => Promise.reject(new Error("No Published Wiki is attached to this standalone session")),
+			writePage: () => Promise.reject(new Error("No Published Wiki is attached to this standalone session")),
 		},
 		getTarget: () => target,
 		setTarget: (next) => {

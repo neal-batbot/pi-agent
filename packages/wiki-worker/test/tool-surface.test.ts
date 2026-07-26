@@ -6,7 +6,7 @@ import { createModelGateway } from "../src/model-gateway.js";
 
 /**
  * The Phase 1 hard acceptance criterion: a real Pi AgentSession, built exactly as
- * the platform builds it, exposes the seven knowledge tools and nothing else.
+ * the platform builds it, exposes the contracted knowledge tools and nothing else.
  *
  * These tests construct the genuine session — Pi's own `createAgentSession`, the
  * genuine Domain Pack extension, the genuine resource loader — and never reach the
@@ -37,7 +37,11 @@ function createRuntime(events: WikiRunEvent[] = []): KnowledgeSessionRuntime {
 		corpusRevision: "sha256:test",
 		gateway,
 		retrieval,
-		wiki: { search: () => [], readPage: async () => Promise.reject(new Error("not called")) },
+		wiki: {
+			search: () => [],
+			readPage: async () => Promise.reject(new Error("not called")),
+			writePage: async () => Promise.reject(new Error("not called")),
+		},
 		onEvent: (event) => events.push(event),
 		onCitation: () => {},
 		onSignal: () => {},
@@ -53,7 +57,7 @@ afterEach(() => {
 });
 
 describe("the session's tool surface", () => {
-	it("exposes exactly the seven contracted knowledge tools", async () => {
+	it("exposes exactly the contracted knowledge tools", async () => {
 		const runtime = createRuntime();
 		await runtime.start();
 		expect([...runtime.activeToolNames].sort()).toEqual([...KNOWLEDGE_TOOL_NAMES].sort());

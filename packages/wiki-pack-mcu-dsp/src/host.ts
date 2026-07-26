@@ -1,10 +1,25 @@
 import type { EvidenceCitation, MaintenanceSignalKind, TargetContext } from "@wiki-platform/contracts";
-import type { WikiPage, WikiSearchHit } from "@wiki-platform/pages";
+import type { WikiPage, WikiPageFrontmatter, WikiRevisionRef, WikiSearchHit } from "@wiki-platform/pages";
 import type { RetrievalClient } from "@wiki-platform/retrieval-client";
 
 export interface WikiReader {
 	search(query: string, limit?: number): WikiSearchHit[];
 	readPage(pageId: string, revision?: string): Promise<WikiPage>;
+	/**
+	 * Writes a page and makes it searchable immediately.
+	 *
+	 * `frontmatter` excludes `pageId` (supplied separately, as `readPage` does).
+	 * The caller fills `corpusRevision`/`updatedAt` from the host's pinned
+	 * revision and clock before calling this — the same rule `buildCitation`
+	 * follows for citations, and for the same reason: those fields state a fact
+	 * about the platform, not a claim the model gets to compose.
+	 */
+	writePage(
+		pageId: string,
+		frontmatter: Omit<WikiPageFrontmatter, "pageId">,
+		body: string,
+		commitMessage: string,
+	): Promise<WikiRevisionRef>;
 }
 
 export interface SignalDraft {
@@ -61,4 +76,12 @@ export function requireTarget(host: PackHost): TargetContext {
 		throw new TargetRequiredError();
 	}
 	return target;
+}
+
+/** Thrown by `write_wiki_page` when the page fails the Domain Pack's template checks. */
+export class WikiTemplateValidationError extends Error {
+	constructor(problems: { code: string; message: string }[]) {
+		super(problems.map((problem) => `${problem.code}: ${problem.message}`).join("; "));
+		this.name = "WikiTemplateValidationError";
+	}
 }

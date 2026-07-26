@@ -1,9 +1,9 @@
 import { execFile } from "node:child_process";
-import { readdir, readFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import { parseFrontmatter } from "./frontmatter.js";
-import { type WikiPage, WikiPageError, type WikiRevisionRef } from "./types.js";
+import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
+import { type WikiPage, WikiPageError, type WikiPageFrontmatter, type WikiRevisionRef } from "./types.js";
 
 const run = promisify(execFile);
 
@@ -16,19 +16,25 @@ export interface GitWikiStoreOptions {
 }
 
 /**
- * Read access to the Published Wiki.
+ * Read and write access to the Published Wiki.
  *
  * The Wiki is a Git repository because publication history has to be auditable
  * and a published claim has to remain readable at the revision it was published
  * at — an answer citing a page must be able to show the page as it was. Git gives
  * that for free; a database table would need it rebuilt.
  *
- * This class is read-only on purpose. Writing is the publisher's job, and the
- * publisher runs only after human review.
+ * Writes go straight to `main`: every session in this Phase runs in the same
+ * Node process, so a single in-process mutex is enough to serialize the
+ * write-then-commit sequence without a git worktree per session. `writePage`
+ * accepts a full frontmatter object rather than individual fields because the
+ * corpus revision and timestamp it must carry come from the host (the
+ * platform's clock and pinned revision), not from the model composing the page
+ * — the same reasoning that keeps a citation's fields out of the model's hands.
  */
 export class GitWikiStore {
 	private readonly repositoryPath: string;
 	private readonly gitBinary: string;
+	private writeQueue: Promise<unknown> = Promise.resolve();
 
 	constructor(options: GitWikiStoreOptions) {
 		this.repositoryPath = path.resolve(options.repositoryPath);
@@ -92,6 +98,53 @@ export class GitWikiStore {
 		return pages;
 	}
 
+	/**
+	 * Writes a page and commits it to `main`.
+	 *
+	 * Queued behind any write already in flight: two sessions committing at once
+	 * would otherwise race on the same working tree and index file. The queue is
+	 * per-process, which is sufficient because every Knowledge Session in Phase 1
+	 * runs inside this one Node process.
+	 */
+	async writePage(
+		pageId: string,
+		frontmatter: Omit<WikiPageFrontmatter, "pageId">,
+		body: string,
+		commitMessage: string,
+	): Promise<WikiRevisionRef> {
+		const task = this.writeQueue.then(() => this.writePageNow(pageId, frontmatter, body, commitMessage));
+		// A failed write must not wedge the queue for every write behind it.
+		this.writeQueue = task.catch(() => undefined);
+		return task;
+	}
+
+	private async writePageNow(
+		pageId: string,
+		frontmatter: Omit<WikiPageFrontmatter, "pageId">,
+		body: string,
+		commitMessage: string,
+	): Promise<WikiRevisionRef> {
+		const relativePath = this.pathForPageId(pageId);
+		const content = serializeFrontmatter({ ...frontmatter, pageId }, body);
+		const absolutePath = path.join(this.repositoryPath, relativePath);
+		await mkdir(path.dirname(absolutePath), { recursive: true });
+		await writeFile(absolutePath, content, "utf8");
+		await this.git(["add", "--", relativePath]);
+		await this.git([
+			"-c",
+			"user.name=Wiki Platform",
+			"-c",
+			"user.email=wiki-platform@localhost",
+			"commit",
+			"--quiet",
+			"-m",
+			commitMessage,
+			"--",
+			relativePath,
+		]);
+		return this.currentRevision();
+	}
+
 	/** Rejects a page id that could escape the `pages/` directory. */
 	private pathForPageId(pageId: string): string {
 		if (!PAGE_ID_PATTERN.test(pageId)) {
@@ -136,9 +189,17 @@ export class GitWikiStore {
 	}
 
 	private async git(args: string[]): Promise<string> {
+		// Scrubbed for the same reason as the Wiki Seed's git helper: if this process
+		// was started from inside a git hook, GIT_DIR points at the *calling*
+		// repository, and a `commit` here would land in the wrong history.
+		const env = { ...process.env };
+		for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"]) {
+			delete env[key];
+		}
 		try {
 			const { stdout } = await run(this.gitBinary, ["-C", this.repositoryPath, ...args], {
 				maxBuffer: 8 * 1024 * 1024,
+				env,
 			});
 			return stdout;
 		} catch (error) {

@@ -1,5 +1,5 @@
 import type { EvidenceCitation, TargetContext } from "@wiki-platform/contracts";
-import type { WikiPage, WikiSearchHit } from "@wiki-platform/pages";
+import type { WikiPage, WikiPageFrontmatter, WikiRevisionRef, WikiSearchHit } from "@wiki-platform/pages";
 import type { RetrievalClient } from "@wiki-platform/retrieval-client";
 import type { PackHost, SignalDraft, WikiReader } from "../src/host.js";
 
@@ -16,6 +16,19 @@ export interface RetrievalStub {
 export interface WikiStub {
 	search?: (query: string, limit?: number) => WikiSearchHit[];
 	readPage?: (pageId: string, revision?: string) => Promise<WikiPage>;
+	writePage?: (
+		pageId: string,
+		frontmatter: Omit<WikiPageFrontmatter, "pageId">,
+		body: string,
+		commitMessage: string,
+	) => Promise<WikiRevisionRef>;
+}
+
+export interface WrittenPage {
+	readonly pageId: string;
+	readonly frontmatter: Omit<WikiPageFrontmatter, "pageId">;
+	readonly body: string;
+	readonly commitMessage: string;
 }
 
 export class FakeHost implements PackHost {
@@ -23,6 +36,8 @@ export class FakeHost implements PackHost {
 	readonly corpusRevision = CORPUS_REVISION;
 	readonly citations: EvidenceCitation[] = [];
 	readonly signals: SignalDraft[] = [];
+	/** Every call to `wiki.writePage`, in order — the default stub's write log. */
+	readonly writtenPages: WrittenPage[] = [];
 	readonly retrieval: RetrievalClient;
 	readonly wiki: WikiReader;
 
@@ -41,6 +56,12 @@ export class FakeHost implements PackHost {
 		this.wiki = {
 			search: wiki.search ?? (() => []),
 			readPage: wiki.readPage ?? notStubbed("readPage"),
+			writePage:
+				wiki.writePage ??
+				(async (pageId, frontmatter, body, commitMessage) => {
+					this.writtenPages.push({ pageId, frontmatter, body, commitMessage });
+					return { commit: `fake-commit-${this.writtenPages.length}`, committedAt: this.now() };
+				}),
 		};
 	}
 

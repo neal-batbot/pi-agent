@@ -14,6 +14,7 @@ export const KNOWLEDGE_TOOL_NAMES = [
 	"resolve_target",
 	"search_wiki",
 	"read_wiki_page",
+	"write_wiki_page",
 	"search_evidence",
 	"read_evidence_range",
 	"get_dependency_context",

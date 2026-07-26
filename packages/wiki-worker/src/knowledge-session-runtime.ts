@@ -59,7 +59,7 @@ export class ToolSurfaceViolation extends Error {
  * failure that turns this product into a remote shell:
  *
  *   1. `noTools: "builtin"` drops Pi's read/write/edit/bash entirely.
- *   2. `tools` allowlists exactly the seven contracted names.
+ *   2. `tools` allowlists exactly the contracted names.
  *   3. `DefaultResourceLoader` runs with discovery disabled, so nothing on the
  *      host's disk — a stray `~/.pi/extensions` file — can inject a tool.
  *   4. `assertToolSurface` checks the *result* and refuses to serve the session
