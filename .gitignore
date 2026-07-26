@@ -47,3 +47,8 @@ collect.sh
 
 # wiki-web client build output
 apps/wiki-web/dist/
+
+# wiki-platform local runtime state and secrets
+.env.local
+.wiki-data/
+.playwright-mcp/
