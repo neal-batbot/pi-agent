@@ -37,8 +37,8 @@ describe("Fireworks models", () => {
 		});
 	});
 
-	it("registers the Fireworks Kimi K2.5 model", () => {
-		const model = getModel("fireworks", "accounts/fireworks/models/kimi-k2p5");
+	it("registers the Fireworks Kimi K2.7 Code model", () => {
+		const model = getModel("fireworks", "accounts/fireworks/models/kimi-k2p7-code");
 
 		expect(model).toBeDefined();
 		expect(model.api).toBe("anthropic-messages");
