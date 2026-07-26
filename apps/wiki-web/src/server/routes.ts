@@ -147,8 +147,70 @@ export function sessionRoutes(deps: RouteDeps) {
 			return true;
 		}
 
+		if (action === "attachments") {
+			return attachmentActions(context, deps, sessionId, userId);
+		}
+
 		return false;
 	};
+}
+
+/** Per-file and per-session caps keep attachments prompt-sized evidence, not a corpus. */
+const MAX_ATTACHMENT_BYTES = 128 * 1024;
+const MAX_ATTACHMENTS_PER_SESSION = 8;
+
+async function attachmentActions(
+	context: ApiRequestContext,
+	deps: RouteDeps,
+	sessionId: string,
+	userId: string,
+): Promise<boolean> {
+	const attachmentId = context.segments[4];
+
+	if (!attachmentId && context.method === "GET") {
+		sendJson(context.response, 200, { attachments: await deps.store.listAttachments(sessionId) });
+		return true;
+	}
+
+	if (!attachmentId && context.method === "POST") {
+		enforceRateLimit(deps.limits?.sessions, userId, "上传附件");
+		const body = await readJson(context.request);
+		const filename = sanitizeFilename(requireString(body, "filename", 160));
+		const content = requireString(body, "content", 400_000);
+		if (Buffer.byteLength(content, "utf8") > MAX_ATTACHMENT_BYTES) {
+			throw badRequest(`附件太大：单个文件最多 ${MAX_ATTACHMENT_BYTES / 1024} KiB 文本。`);
+		}
+		const existing = await deps.store.listAttachments(sessionId);
+		const replacing = existing.some((attachment) => attachment.filename === filename);
+		if (!replacing && existing.length >= MAX_ATTACHMENTS_PER_SESSION) {
+			throw badRequest(`每个会话最多 ${MAX_ATTACHMENTS_PER_SESSION} 个附件，请先删除不需要的。`);
+		}
+		const attachment = await deps.store.saveAttachment(sessionId, filename, content);
+		sendJson(context.response, 201, { attachment });
+		return true;
+	}
+
+	if (attachmentId && context.method === "DELETE") {
+		const deleted = await deps.store.deleteAttachment(sessionId, attachmentId);
+		sendJson(context.response, deleted ? 200 : 404, { deleted });
+		return true;
+	}
+
+	return false;
+}
+
+/**
+ * Keeps the name a plain basename the VFS and shell can handle: path
+ * separators and shell-hostile characters become underscores, so `rg` and
+ * `cat /uploads/<name>` always work unquoted.
+ */
+function sanitizeFilename(raw: string): string {
+	const base = raw.split(/[/\\]/).pop() ?? "";
+	const cleaned = base.replace(/[^\w.\-一-鿿]+/gu, "_").replace(/^\.+/, "");
+	if (cleaned.length === 0) {
+		throw badRequest("附件文件名无效");
+	}
+	return cleaned.slice(0, 120);
 }
 
 type ToolRunEvent = Extract<WikiRunEvent, { type: "tool_start" | "tool_end" }>;

@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createAgentSession, DefaultResourceLoader, SessionManager } from "@earendil-works/pi-coding-agent";
@@ -24,6 +24,8 @@ export interface KnowledgeSessionOptions {
 	readonly gateway: ModelGateway;
 	/** Selected model for this turn; the gateway's default when absent. */
 	readonly modelId?: string;
+	/** User-attached files, mounted read-only at /uploads for the turn. */
+	readonly uploads?: readonly { filename: string; content: string }[];
 	readonly budget?: TurnBudgetOptions;
 	readonly agentDir?: string;
 	readonly onEvent: (event: WikiRunEvent) => void;
@@ -57,6 +59,7 @@ export class KnowledgeSessionRuntime {
 	private unsubscribe: (() => void) | undefined;
 	private normalizer: EventNormalizer | undefined;
 	private vfs: WikiVfs | undefined;
+	private uploadsDir: string | undefined;
 
 	constructor(options: KnowledgeSessionOptions) {
 		this.options = options;
@@ -71,6 +74,7 @@ export class KnowledgeSessionRuntime {
 		this.vfs = await createWikiVfs({
 			corpusRoot: this.options.corpusRoot,
 			wikiRoot: this.options.wikiStore.root,
+			uploadsRoot: this.materializeUploads(),
 		});
 		const agentDir = this.options.agentDir ?? isolatedAgentDir();
 		mkdirSync(agentDir, { recursive: true });
@@ -202,6 +206,28 @@ export class KnowledgeSessionRuntime {
 		this.session?.dispose();
 		this.session = undefined;
 		this.vfs = undefined;
+		if (this.uploadsDir) {
+			rmSync(this.uploadsDir, { recursive: true, force: true });
+			this.uploadsDir = undefined;
+		}
+	}
+
+	/**
+	 * Writes the turn's attachments into a private directory the VFS mounts
+	 * read-only at /uploads. Filenames were sanitized at upload; basename() here
+	 * is the second lock on the same door.
+	 */
+	private materializeUploads(): string | undefined {
+		const uploads = this.options.uploads ?? [];
+		if (uploads.length === 0) {
+			return undefined;
+		}
+		const dir = mkdtempSync(path.join(tmpdir(), "wiki-uploads-"));
+		for (const upload of uploads) {
+			writeFileSync(path.join(dir, path.basename(upload.filename)), upload.content, "utf8");
+		}
+		this.uploadsDir = dir;
+		return dir;
 	}
 
 	private usage(): RunUsage {

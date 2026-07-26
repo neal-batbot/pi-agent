@@ -22,6 +22,13 @@ export interface MessageRecord {
 /** Seven-day recovery window before a soft-deleted session is purged. */
 export const DELETION_RECOVERY_DAYS = 7;
 
+export interface AttachmentSummary {
+	readonly id: string;
+	readonly filename: string;
+	readonly sizeBytes: number;
+	readonly createdAt: string;
+}
+
 export interface UserQuota {
 	readonly dailyTokenLimit: number;
 	readonly dailyCostLimitUsd: number;
@@ -168,6 +175,7 @@ export class PlatformStore {
 				await tx.execute("UPDATE runs SET user_message_id = NULL WHERE session_id = $1", [sessionId]);
 				await tx.execute("DELETE FROM messages WHERE session_id = $1", [sessionId]);
 				await tx.execute("DELETE FROM runs WHERE session_id = $1", [sessionId]);
+				await tx.execute("DELETE FROM session_attachments WHERE session_id = $1", [sessionId]);
 				await tx.execute("DELETE FROM sessions WHERE id = $1", [sessionId]);
 				return true;
 			});
@@ -385,6 +393,56 @@ export class PlatformStore {
 			[userId, this.knowledgeSpaceId, sinceIso],
 		);
 		return { tokens: Number(row?.tokens ?? 0), costUsd: Number(row?.cost ?? 0) };
+	}
+
+	// -- attachments --------------------------------------------------------------
+
+	async listAttachments(sessionId: string): Promise<AttachmentSummary[]> {
+		const rows = await this.db.query(
+			"SELECT id, filename, size_bytes, created_at FROM session_attachments WHERE session_id = $1 ORDER BY created_at, filename",
+			[sessionId],
+		);
+		return rows.map((row) => ({
+			id: String(row.id),
+			filename: String(row.filename),
+			sizeBytes: Number(row.size_bytes),
+			createdAt: String(row.created_at),
+		}));
+	}
+
+	/** Contents for mounting at /uploads when a run starts. */
+	async getAttachmentContents(sessionId: string): Promise<{ filename: string; content: string }[]> {
+		const rows = await this.db.query(
+			"SELECT filename, content FROM session_attachments WHERE session_id = $1 ORDER BY filename",
+			[sessionId],
+		);
+		return rows.map((row) => ({ filename: String(row.filename), content: String(row.content) }));
+	}
+
+	/** Uploading the same filename again replaces the previous version. */
+	async saveAttachment(sessionId: string, filename: string, content: string): Promise<AttachmentSummary> {
+		const id = newId();
+		const at = nowIso();
+		const sizeBytes = Buffer.byteLength(content, "utf8");
+		await this.db.execute(
+			`INSERT INTO session_attachments (id, session_id, filename, content, size_bytes, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6)
+			 ON CONFLICT (session_id, filename) DO UPDATE SET content = $4, size_bytes = $5, created_at = $6`,
+			[id, sessionId, filename, content, sizeBytes, at],
+		);
+		const row = await this.db.queryOne("SELECT id FROM session_attachments WHERE session_id = $1 AND filename = $2", [
+			sessionId,
+			filename,
+		]);
+		return { id: String(row?.id ?? id), filename, sizeBytes, createdAt: at };
+	}
+
+	async deleteAttachment(sessionId: string, attachmentId: string): Promise<boolean> {
+		const changed = await this.db.execute("DELETE FROM session_attachments WHERE id = $1 AND session_id = $2", [
+			attachmentId,
+			sessionId,
+		]);
+		return changed > 0;
 	}
 
 	// -- user settings ----------------------------------------------------------

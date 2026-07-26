@@ -22,6 +22,8 @@ export const WIKI_VFS_EXECUTION_LIMITS = {
 export interface WikiVfsOptions {
 	readonly corpusRoot: string;
 	readonly wikiRoot: string;
+	/** Optional directory of user-attached files, mounted read-only at /uploads. */
+	readonly uploadsRoot?: string;
 }
 
 export class WikiVfs {
@@ -48,6 +50,21 @@ export class WikiVfs {
 						allowSymlinks: false,
 					}),
 				},
+				// Read-only like the corpus: attachments are evidence the user supplied,
+				// not a scratch space, and nothing written there would survive the turn.
+				...(options.uploadsRoot
+					? [
+							{
+								mountPoint: "/uploads",
+								filesystem: new OverlayFs({
+									root: options.uploadsRoot,
+									mountPoint: "/",
+									readOnly: true,
+									allowSymlinks: false,
+								}),
+							},
+						]
+					: []),
 			],
 		});
 		this.bash = new Bash({

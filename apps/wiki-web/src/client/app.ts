@@ -319,7 +319,7 @@ export class WikiApp extends LitElement {
 				<header class="main-header"><div><span class="eyebrow">当前会话</span><h1>${this.currentSession?.title || "未命名会话"}</h1></div><div class="main-actions"><button type="button" class="mobile-only" @click=${() => {
 					this.navigatorOpen = true;
 				}}>会话</button><button type="button" class="danger-action" @click=${() => this.deleteCurrentSession()}>删除</button></div></header>
-				<wiki-chat .chat=${this.chat} .api=${this.api} .busy=${this.busy} .onSend=${(content: string) => this.send(content)} .onAbort=${() => this.abort()}></wiki-chat>
+				<wiki-chat .chat=${this.chat} .api=${this.api} .sessionId=${this.currentSessionId} .busy=${this.busy} .onSend=${(content: string) => this.send(content)} .onAbort=${() => this.abort()}></wiki-chat>
 			</main>
 		`;
 	}

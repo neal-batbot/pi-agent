@@ -92,3 +92,26 @@ describe("WikiVfs", () => {
 		expect(result.stdout.length + result.stderr.length).toBeLessThanOrEqual(1024 * 1024 + 4096);
 	});
 });
+
+describe("uploads mount", () => {
+	it("exposes attached files read-only at /uploads", async () => {
+		const uploadsRoot = path.join(scratch, "uploads");
+		await mkdir(uploadsRoot, { recursive: true });
+		await writeFile(path.join(uploadsRoot, "boot.log"), "EPWM fault at tick 42\n", "utf8");
+
+		const vfs = await createWikiVfs({ corpusRoot, wikiRoot, uploadsRoot });
+
+		const listed = await vfs.exec("ls /uploads");
+		expect(listed.stdout).toContain("boot.log");
+
+		const grepped = await vfs.exec('rg -n "EPWM fault" /uploads/boot.log');
+		expect(grepped.stdout).toContain("1:EPWM fault at tick 42");
+
+		await expect(vfs.exec("echo nope > /uploads/boot.log")).rejects.toThrow(/read-only|EROFS/i);
+	});
+
+	it("has no /uploads mount when nothing was attached", async () => {
+		const vfs = await createWikiVfs({ corpusRoot, wikiRoot });
+		expect(await vfs.exists("/uploads/anything.log")).toBe(false);
+	});
+});

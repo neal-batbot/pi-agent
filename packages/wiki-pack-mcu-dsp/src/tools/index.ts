@@ -52,7 +52,8 @@ export function createMcuDspTools(vfs: WikiVfs, options: McuDspToolOptions = {})
 			label: "bash",
 			description:
 				"Execute shell commands inside a sandboxed virtual repository. /corpus contains immutable source material; " +
-				"/wiki contains writable synthesized pages. Use rg, find, sed, awk, cat, head, tail, wc, sort and jq. " +
+				"/wiki contains writable synthesized pages; /uploads (when present) contains files the user attached to " +
+				"this session, read-only. Use rg, find, sed, awk, cat, head, tail, wc, sort and jq. " +
 				"There is no host filesystem, subprocess access, network access, Python or JavaScript execution.",
 			promptSnippet: "Search and inspect the virtual corpus with rg, find, sed, awk and related shell tools",
 			parameters: bashParameters,
@@ -84,7 +85,7 @@ export function createMcuDspTools(vfs: WikiVfs, options: McuDspToolOptions = {})
 			label: "read",
 			description:
 				"Read a text file from the virtual repository with stable 1-indexed line numbers. " +
-				"Use offset and limit to move through large files.",
+				"Covers /corpus, /wiki and the user's /uploads attachments. Use offset and limit to move through large files.",
 			promptSnippet: "Read a virtual corpus or Wiki file with line numbers",
 			parameters: readParameters,
 			async execute(_toolCallId, params) {

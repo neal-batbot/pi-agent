@@ -145,6 +145,19 @@ export class AgentHost implements AgentRunner {
 	async run(input: RunInput): Promise<void> {
 		const { store, bus } = this.options;
 
+		// Loaded before the runtime exists: the attachments become a VFS mount and
+		// must be known at construction time.
+		const [history, attachments] = await Promise.all([
+			store
+				.listMessages(input.sessionId)
+				.then((messages) =>
+					messages
+						.filter((message) => message.id !== input.userMessageId)
+						.map((message) => ({ role: message.role, content: message.content })),
+				),
+			store.getAttachmentContents(input.sessionId),
+		]);
+
 		const runtime = new KnowledgeSessionRuntime({
 			sessionId: input.sessionId,
 			knowledgeSpaceId: this.options.knowledgeSpaceId,
@@ -154,6 +167,7 @@ export class AgentHost implements AgentRunner {
 			wikiIndex: this.options.wikiIndex,
 			gateway: this.options.gateway,
 			modelId: input.modelId,
+			uploads: attachments,
 			onEvent: (event) => {
 				void this.persistAndPublish(event);
 			},
@@ -162,12 +176,6 @@ export class AgentHost implements AgentRunner {
 		this.active.set(input.runId, { sessionId: input.sessionId, userId: input.userId, runtime });
 
 		try {
-			// Earlier turns give follow-up questions their context; the char budget in
-			// the composer keeps a long session from doubling every answer's input.
-			const history = (await store.listMessages(input.sessionId))
-				.filter((message) => message.id !== input.userMessageId)
-				.map((message) => ({ role: message.role, content: message.content }));
-
 			await runtime.start();
 			await store.markRunStarted(input.runId);
 			this.stats = { ...this.stats, startedTotal: this.stats.startedTotal + 1 };
@@ -176,8 +184,12 @@ export class AgentHost implements AgentRunner {
 				sessionId: input.sessionId,
 				userId: input.userId,
 				modelId: input.modelId ?? "default",
+				attachments: attachments.length,
 			});
-			const result = await runtime.prompt(input.runId, composePromptWithHistory(history, input.prompt));
+			// Earlier turns give follow-up questions their context; the char budget in
+			// the composer keeps a long session from doubling every answer's input.
+			const prompt = composePromptWithHistory(history, input.prompt) + attachmentsNote(attachments);
+			const result = await runtime.prompt(input.runId, prompt);
 
 			if (this.persistFailures.has(input.runId)) {
 				// The durable log is the source of the stored answer and of SSE replay.
@@ -342,6 +354,15 @@ function isDuplicateEventError(error: unknown): boolean {
 	return (
 		typeof cause === "object" && cause !== null && "code" in cause && (cause as { code?: unknown }).code === "23505"
 	);
+}
+
+/** Tells the Agent where the user's attached files are mounted. */
+export function attachmentsNote(attachments: readonly { filename: string }[]): string {
+	if (attachments.length === 0) {
+		return "";
+	}
+	const listed = attachments.map((attachment) => `- /uploads/${attachment.filename}`).join("\n");
+	return `\n\n[会话附件] 用户上传了 ${attachments.length} 个文件，已挂载在 /uploads/（只读）：\n${listed}\n如与问题相关，请先读取相关附件，再决定是否继续调查语料。`;
 }
 
 /** Reassembles the assistant's visible answer from the persisted deltas. */

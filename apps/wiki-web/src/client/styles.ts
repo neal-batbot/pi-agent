@@ -1048,6 +1048,79 @@ export const chatStyles = css`
 		min-height: 36px;
 	}
 
+	.composer-attach {
+		display: grid;
+		flex: 0 0 auto;
+		place-items: center;
+		width: 30px;
+		min-height: 30px;
+		padding: 0;
+		color: var(--text-faint);
+		font-size: 15px;
+		border-color: transparent;
+		border-radius: 8px;
+	}
+
+	.composer-attach:hover:not(:disabled) {
+		color: var(--text);
+		border-color: var(--border);
+	}
+
+	.attachment-strip {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 6px;
+		align-items: center;
+		padding: 2px 2px 6px;
+	}
+
+	.attachment-chip {
+		display: inline-flex;
+		gap: 6px;
+		align-items: center;
+		max-width: 260px;
+		padding: 3px 4px 3px 9px;
+		color: var(--text-dim);
+		font-size: 11.5px;
+		background: var(--bg-inset);
+		border: 1px solid var(--border);
+		border-radius: 999px;
+	}
+
+	.attachment-name {
+		overflow: hidden;
+		font-family: var(--mono);
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.attachment-chip small {
+		color: var(--text-faint);
+		white-space: nowrap;
+	}
+
+	.attachment-remove {
+		display: grid;
+		place-items: center;
+		width: 18px;
+		min-height: 18px;
+		padding: 0;
+		color: var(--text-faint);
+		font-size: 10px;
+		border-color: transparent;
+		border-radius: 50%;
+	}
+
+	.attachment-remove:hover:not(:disabled) {
+		color: var(--danger);
+		background: color-mix(in oklch, var(--danger) 14%, transparent);
+	}
+
+	.attachment-error {
+		color: var(--danger);
+		font-size: 11.5px;
+	}
+
 	.composer-hint {
 		color: color-mix(in oklch, var(--text-faint) 72%, transparent);
 		font-size: 11px;

@@ -184,9 +184,13 @@ describe("sessions", () => {
 
 		const response = await dispatch({ path: `/api/sessions/${session.id}` });
 		const assistants = response
-			.json<{ messages: { role: string; toolEvents?: { tool: string }[] }[] }>()
+			.json<{ messages: { role: string; content: string; toolEvents?: { tool: string }[] }[] }>()
 			.messages.filter((message) => message.role === "assistant");
-		expect(assistants.map((message) => message.toolEvents?.map((event) => event.tool))).toEqual([["bash"], ["read"]]);
+		// Looked up by content: same-millisecond message ids do not guarantee order.
+		const toolsFor = (content: string) =>
+			assistants.find((message) => message.content === content)?.toolEvents?.map((event) => event.tool);
+		expect(toolsFor("回答 0")).toEqual(["bash"]);
+		expect(toolsFor("回答 1")).toEqual(["read"]);
 	});
 
 	it("404s another user's session rather than revealing that it exists", async () => {
@@ -412,6 +416,90 @@ describe("runs", () => {
 		await expect(
 			dispatch({ path: `/api/runs/${runId}/feedback`, method: "POST", body: { rating: "amazing" } }),
 		).rejects.toBeInstanceOf(HttpError);
+	});
+});
+
+describe("attachments", () => {
+	it("uploads, lists and deletes an attachment", async () => {
+		const session = await seedSession(store);
+		const created = await dispatch({
+			path: `/api/sessions/${session.id}/attachments`,
+			method: "POST",
+			body: { filename: "boot.log", content: "EPWM fault at tick 42" },
+		});
+		expect(created.status).toBe(201);
+		const { attachment } = created.json<{ attachment: { id: string; filename: string; sizeBytes: number } }>();
+		expect(attachment.filename).toBe("boot.log");
+
+		const listed = await dispatch({ path: `/api/sessions/${session.id}/attachments` });
+		expect(listed.json<{ attachments: unknown[] }>().attachments).toHaveLength(1);
+
+		const removed = await dispatch({
+			path: `/api/sessions/${session.id}/attachments/${attachment.id}`,
+			method: "DELETE",
+		});
+		expect(removed.json()).toEqual({ deleted: true });
+		expect(
+			(await dispatch({ path: `/api/sessions/${session.id}/attachments` })).json<{ attachments: unknown[] }>()
+				.attachments,
+		).toHaveLength(0);
+	});
+
+	it("sanitizes hostile filenames into plain basenames", async () => {
+		const session = await seedSession(store);
+		const created = await dispatch({
+			path: `/api/sessions/${session.id}/attachments`,
+			method: "POST",
+			body: { filename: "../../etc/pass wd$(rm).log", content: "x" },
+		});
+		expect(created.json<{ attachment: { filename: string } }>().attachment.filename).toBe("pass_wd_rm_.log");
+	});
+
+	it("replaces a re-uploaded filename instead of duplicating it", async () => {
+		const session = await seedSession(store);
+		await dispatch({
+			path: `/api/sessions/${session.id}/attachments`,
+			method: "POST",
+			body: { filename: "regs.txt", content: "old" },
+		});
+		await dispatch({
+			path: `/api/sessions/${session.id}/attachments`,
+			method: "POST",
+			body: { filename: "regs.txt", content: "new content" },
+		});
+		const contents = await store.getAttachmentContents(session.id);
+		expect(contents).toEqual([{ filename: "regs.txt", content: "new content" }]);
+	});
+
+	it("refuses an oversized file and a full session", async () => {
+		const session = await seedSession(store);
+		await expect(
+			dispatch({
+				path: `/api/sessions/${session.id}/attachments`,
+				method: "POST",
+				body: { filename: "big.log", content: "x".repeat(129 * 1024) },
+			}),
+		).rejects.toMatchObject({ status: 400 });
+
+		for (let index = 0; index < 8; index += 1) {
+			await dispatch({
+				path: `/api/sessions/${session.id}/attachments`,
+				method: "POST",
+				body: { filename: `file-${index}.log`, content: "x" },
+			});
+		}
+		await expect(
+			dispatch({
+				path: `/api/sessions/${session.id}/attachments`,
+				method: "POST",
+				body: { filename: "one-too-many.log", content: "x" },
+			}),
+		).rejects.toMatchObject({ status: 400 });
+	});
+
+	it("hides another user's attachments behind the session 404", async () => {
+		const theirs = await seedSession(store, "other-user");
+		await expect(dispatch({ path: `/api/sessions/${theirs.id}/attachments` })).rejects.toBeInstanceOf(HttpError);
 	});
 });
 

@@ -32,6 +32,13 @@ export interface WikiPageView {
 	readonly body: string;
 }
 
+export interface AttachmentSummary {
+	readonly id: string;
+	readonly filename: string;
+	readonly sizeBytes: number;
+	readonly createdAt: string;
+}
+
 export interface SettingsView {
 	readonly account: { userId: string; authMode: "anonymous" | "barbot" };
 	readonly models: {
@@ -117,6 +124,18 @@ export class PlatformApi {
 			`/api/runs/${runId}/feedback`,
 			comment.trim().length > 0 ? { rating, comment } : { rating },
 		);
+	}
+
+	listAttachments(sessionId: string): Promise<{ attachments: AttachmentSummary[] }> {
+		return this.request("GET", `/api/sessions/${sessionId}/attachments`);
+	}
+
+	uploadAttachment(sessionId: string, filename: string, content: string): Promise<{ attachment: AttachmentSummary }> {
+		return this.request("POST", `/api/sessions/${sessionId}/attachments`, { filename, content });
+	}
+
+	deleteAttachment(sessionId: string, attachmentId: string): Promise<{ deleted: boolean }> {
+		return this.request("DELETE", `/api/sessions/${sessionId}/attachments/${attachmentId}`);
 	}
 
 	getSettings(): Promise<SettingsView> {

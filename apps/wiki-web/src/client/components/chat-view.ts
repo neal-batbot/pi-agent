@@ -2,7 +2,7 @@ import { isFlowControlError } from "@wiki-platform/contracts";
 import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import type { PlatformApi, SettingsView, StoredMessage } from "../api.js";
+import type { AttachmentSummary, PlatformApi, SettingsView, StoredMessage } from "../api.js";
 import { renderMarkdownHtml } from "../markdown.js";
 import { showStreamingCursor, toolCardPresentation, toolTracePresentation } from "../presentation.js";
 import { type ChatState, type RunState, type ToolActivity, toolsFromRunEvents } from "../run-state.js";
@@ -17,9 +17,14 @@ function renderMarkdown(text: string): ReturnType<typeof unsafeHTML> {
  * Tool activity remains visible while Pi investigates the virtual repository.
  * Source provenance is rendered directly in the answer as path and line citations.
  */
+/** Matches the server's per-file cap; checked here so oversize files fail before the upload. */
+export const MAX_ATTACHMENT_BYTES = 128 * 1024;
+const MAX_ATTACHMENTS = 8;
+
 export class ChatView extends LitElement {
 	@property({ attribute: false }) chat!: ChatState;
 	@property({ attribute: false }) api?: PlatformApi;
+	@property() sessionId?: string;
 	@property({ type: Boolean }) busy = false;
 	@property({ attribute: false }) onSend?: (content: string) => void;
 	@property({ attribute: false }) onAbort?: () => void;
@@ -29,11 +34,14 @@ export class ChatView extends LitElement {
 	@state() private feedbackFailed?: string;
 	@state() private atBottom = true;
 	@state() private modelMenu?: SettingsView["models"];
+	@state() private attachments: AttachmentSummary[] = [];
+	@state() private attachmentError?: string;
 	private followTranscript = true;
 
 	override connectedCallback(): void {
 		super.connectedCallback();
 		void this.loadModelMenu();
+		void this.loadAttachments();
 	}
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
@@ -45,6 +53,11 @@ export class ChatView extends LitElement {
 		if (previousChat && previousChat.messages !== this.chat.messages) {
 			this.followTranscript = true;
 			this.atBottom = true;
+		}
+		if (changedProperties.has("sessionId") && changedProperties.get("sessionId") !== undefined) {
+			this.attachments = [];
+			this.attachmentError = undefined;
+			void this.loadAttachments();
 		}
 	}
 
@@ -235,7 +248,29 @@ export class ChatView extends LitElement {
 						}
 					}}
 				></textarea>
+				${this.renderAttachments()}
 				<div class="composer-bar">
+					<input
+						type="file"
+						class="attachment-input"
+						multiple
+						hidden
+						@change=${(event: Event) => {
+							const input = event.target as HTMLInputElement;
+							void this.addFiles([...(input.files ?? [])]);
+							input.value = "";
+						}}
+					/>
+					<button
+						type="button"
+						class="composer-attach"
+						aria-label="上传附件"
+						title="上传文本附件（日志、代码、寄存器 dump），Agent 调查时可读取"
+						?disabled=${!this.sessionId || this.attachments.length >= MAX_ATTACHMENTS}
+						@click=${() => this.querySelector<HTMLInputElement>(".attachment-input")?.click()}
+					>
+						<span aria-hidden="true">＋</span>
+					</button>
 					<span class="composer-hint">Enter 发送 · Shift+Enter 换行</span>
 					<span class="composer-spacer"></span>
 					${this.renderModelPicker(run)}
@@ -247,6 +282,75 @@ export class ChatView extends LitElement {
 				</div>
 			</div>
 		`;
+	}
+
+	private renderAttachments(): TemplateResult | typeof nothing {
+		if (this.attachments.length === 0 && !this.attachmentError) {
+			return nothing;
+		}
+		return html`
+			<div class="attachment-strip">
+				${this.attachments.map(
+					(attachment) => html`
+						<span class="attachment-chip" title="已挂载为 /uploads/${attachment.filename}">
+							<span class="attachment-name">${attachment.filename}</span>
+							<small>${formatSize(attachment.sizeBytes)}</small>
+							<button type="button" class="attachment-remove" aria-label="删除附件 ${attachment.filename}" @click=${() => this.removeAttachment(attachment.id)}>✕</button>
+						</span>
+					`,
+				)}
+				${this.attachmentError ? html`<span class="attachment-error" role="alert">${this.attachmentError}</span>` : nothing}
+			</div>
+		`;
+	}
+
+	/** Reads each file as text and uploads it; also the seam the tests drive. */
+	async addFiles(files: readonly File[]): Promise<void> {
+		const sessionId = this.sessionId;
+		if (!sessionId || files.length === 0) {
+			return;
+		}
+		this.attachmentError = undefined;
+		for (const file of files) {
+			if (file.size > MAX_ATTACHMENT_BYTES) {
+				this.attachmentError = `「${file.name}」超过 ${MAX_ATTACHMENT_BYTES / 1024} KiB 上限，未上传。`;
+				continue;
+			}
+			try {
+				const content = await readFileText(file);
+				await this.api?.uploadAttachment(sessionId, file.name, content);
+			} catch (error) {
+				this.attachmentError = error instanceof Error ? error.message : String(error);
+			}
+		}
+		await this.loadAttachments();
+	}
+
+	private async removeAttachment(attachmentId: string): Promise<void> {
+		if (!this.sessionId) {
+			return;
+		}
+		try {
+			await this.api?.deleteAttachment(this.sessionId, attachmentId);
+		} catch (error) {
+			this.attachmentError = error instanceof Error ? error.message : String(error);
+		}
+		await this.loadAttachments();
+	}
+
+	private async loadAttachments(): Promise<void> {
+		const sessionId = this.sessionId;
+		if (!sessionId) {
+			return;
+		}
+		try {
+			const loaded = (await this.api?.listAttachments(sessionId))?.attachments ?? [];
+			if (this.sessionId === sessionId) {
+				this.attachments = loaded;
+			}
+		} catch {
+			// The strip simply stays empty; uploading will surface a real error.
+		}
 	}
 
 	private renderModelPicker(run: RunState): TemplateResult | typeof nothing {
@@ -330,6 +434,23 @@ export class ChatView extends LitElement {
 		this.followTranscript = true;
 		this.atBottom = true;
 	};
+}
+
+function formatSize(bytes: number): string {
+	return bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+/** Blob.text() with a FileReader fallback for engines (and jsdom) without it. */
+function readFileText(file: File): Promise<string> {
+	if (typeof file.text === "function") {
+		return file.text();
+	}
+	return new Promise((resolve, reject) => {
+		const reader = new FileReader();
+		reader.onload = () => resolve(String(reader.result ?? ""));
+		reader.onerror = () => reject(reader.error ?? new Error("读取文件失败"));
+		reader.readAsText(file);
+	});
 }
 
 customElements.define("wiki-chat", ChatView);

@@ -135,3 +135,42 @@ describe("chat view integration", () => {
 		expect(view.querySelector(".jump-latest")).toBeNull();
 	});
 });
+
+describe("composer attachments", () => {
+	it("uploads a picked file and shows it as a chip", async () => {
+		const uploadAttachment = vi.fn(async (_sid: string, filename: string, content: string) => ({
+			attachment: { id: "a1", filename, sizeBytes: content.length, createdAt: AT },
+		}));
+		const attachments: { id: string; filename: string; sizeBytes: number; createdAt: string }[] = [];
+		const listAttachments = vi.fn(async () => ({ attachments }));
+		const view = new ChatView();
+		view.api = { uploadAttachment, listAttachments } as unknown as PlatformApi;
+		view.sessionId = "session-1";
+		view.chat = initialChatState();
+		document.body.append(view);
+		await view.updateComplete;
+
+		attachments.push({ id: "a1", filename: "boot.log", sizeBytes: 21, createdAt: AT });
+		await view.addFiles([new File(["EPWM fault at tick 42"], "boot.log")]);
+		await view.updateComplete;
+
+		expect(uploadAttachment).toHaveBeenCalledWith("session-1", "boot.log", "EPWM fault at tick 42");
+		expect(view.querySelector(".attachment-chip")?.textContent).toContain("boot.log");
+	});
+
+	it("refuses an oversized file locally with a visible error", async () => {
+		const uploadAttachment = vi.fn();
+		const view = new ChatView();
+		view.api = { uploadAttachment, listAttachments: async () => ({ attachments: [] }) } as unknown as PlatformApi;
+		view.sessionId = "session-1";
+		view.chat = initialChatState();
+		document.body.append(view);
+		await view.updateComplete;
+
+		await view.addFiles([new File(["x".repeat(129 * 1024)], "huge.log")]);
+		await view.updateComplete;
+
+		expect(uploadAttachment).not.toHaveBeenCalled();
+		expect(view.querySelector(".attachment-error")?.textContent).toContain("huge.log");
+	});
+});
