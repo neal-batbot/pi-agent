@@ -52,43 +52,55 @@ export class WikiIndex {
 	}
 
 	replace(pages: readonly WikiPage[], revision: string): { pages: number; sections: number } {
-		const sections: IndexedSection[] = [];
-		const postings = new Map<string, number[]>();
+		this.install(
+			pages.flatMap((page) => indexSections(page)),
+			revision,
+		);
+		return { pages: pages.length, sections: this.sections.length };
+	}
 
-		for (const page of pages) {
-			for (const section of splitSections(page)) {
-				const tokens = tokenize(`${page.frontmatter.title} ${section.headingPath} ${section.content}`);
-				const termFrequencies = new Map<string, number>();
-				for (const token of tokens) {
-					termFrequencies.set(token, (termFrequencies.get(token) ?? 0) + 1);
-				}
-				const position = sections.length;
-				sections.push({
-					pageId: page.pageId,
-					title: page.frontmatter.title,
-					template: page.frontmatter.template,
-					headingPath: section.headingPath,
-					content: section.content,
-					termFrequencies,
-					length: tokens.length,
-				});
-				for (const term of termFrequencies.keys()) {
-					const list = postings.get(term);
-					if (list) {
-						list.push(position);
-					} else {
-						postings.set(term, [position]);
-					}
-				}
-			}
+	/**
+	 * Applies one write-back's worth of page changes without re-reading the whole
+	 * Wiki. Untouched pages keep their already-tokenized sections; only the changed
+	 * pages hit git and the tokenizer. The postings map is recomputed from the
+	 * section list, which is in-memory work and stays cheap at Wiki scale.
+	 */
+	async applyPageChanges(
+		store: Pick<GitWikiStore, "readPage" | "currentRevision">,
+		changedPageIds: readonly string[],
+		deletedPageIds: readonly string[] = [],
+	): Promise<{ sections: number }> {
+		const affected = new Set([...changedPageIds, ...deletedPageIds]);
+		const kept = this.sections.filter((section) => !affected.has(section.pageId));
+
+		const rebuilt: IndexedSection[] = [...kept];
+		for (const pageId of changedPageIds) {
+			rebuilt.push(...indexSections(await store.readPage(pageId)));
 		}
 
-		this.sections = sections;
+		const { commit } = await store.currentRevision();
+		this.install(rebuilt, commit);
+		return { sections: this.sections.length };
+	}
+
+	private install(sections: readonly IndexedSection[], revision: string): void {
+		const postings = new Map<string, number[]>();
+		sections.forEach((section, position) => {
+			for (const term of section.termFrequencies.keys()) {
+				const list = postings.get(term);
+				if (list) {
+					list.push(position);
+				} else {
+					postings.set(term, [position]);
+				}
+			}
+		});
+
+		this.sections = [...sections];
 		this.postings = postings;
 		this.averageLength =
 			sections.length === 0 ? 0 : sections.reduce((total, section) => total + section.length, 0) / sections.length;
 		this.indexedRevision = revision;
-		return { pages: pages.length, sections: sections.length };
 	}
 
 	/**
@@ -135,6 +147,26 @@ export class WikiIndex {
 				};
 			});
 	}
+}
+
+/** Tokenizes one page into its indexed sections. */
+function indexSections(page: WikiPage): IndexedSection[] {
+	return splitSections(page).map((section) => {
+		const tokens = tokenize(`${page.frontmatter.title} ${section.headingPath} ${section.content}`);
+		const termFrequencies = new Map<string, number>();
+		for (const token of tokens) {
+			termFrequencies.set(token, (termFrequencies.get(token) ?? 0) + 1);
+		}
+		return {
+			pageId: page.pageId,
+			title: page.frontmatter.title,
+			template: page.frontmatter.template,
+			headingPath: section.headingPath,
+			content: section.content,
+			termFrequencies,
+			length: tokens.length,
+		};
+	});
 }
 
 interface Section {

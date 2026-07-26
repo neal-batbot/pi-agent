@@ -99,3 +99,54 @@ describe("WikiIndex", () => {
 		expect(index.revision).toBe("commit-2");
 	});
 });
+
+describe("WikiIndex incremental updates", () => {
+	function fakeStore(byId: Map<string, WikiPage>, commit: string) {
+		return {
+			readPage: async (pageId: string) => {
+				const found = byId.get(pageId);
+				if (!found) {
+					throw new Error(`no such page: ${pageId}`);
+				}
+				return found;
+			},
+			currentRevision: async () => ({ commit, committedAt: "2026-07-26T00:00:00.000Z" }),
+		};
+	}
+
+	it("re-indexes only the changed page and keeps the rest searchable", async () => {
+		const index = indexed();
+		const updated = page("peripheral/adc", "ADC", "## Overview\n\nNow with oversampling support.");
+		const store = fakeStore(new Map([[updated.pageId, updated]]), "commit-2");
+
+		await index.applyPageChanges(store, ["peripheral/adc"]);
+
+		expect(index.search("oversampling")[0]?.pageId).toBe("peripheral/adc");
+		expect(index.search("ePWM")).toEqual([]);
+		expect(index.search("W1C")[0]?.pageId).toBe("concept/w1c");
+		expect(index.revision).toBe("commit-2");
+	});
+
+	it("drops deleted pages from the index", async () => {
+		const index = indexed();
+		const store = fakeStore(new Map(), "commit-3");
+
+		await index.applyPageChanges(store, [], ["concept/w1c"]);
+
+		expect(index.search("W1C")).toEqual([]);
+		expect(index.search("ADC")[0]?.pageId).toBe("peripheral/adc");
+		expect(index.sectionCount).toBe(2);
+	});
+
+	it("indexes a brand-new page without touching existing sections", async () => {
+		const index = indexed();
+		const fresh = page("family/ns800rt", "NS800RT family", "## Overview\n\nReal-time control MCUs.");
+		const store = fakeStore(new Map([[fresh.pageId, fresh]]), "commit-4");
+
+		await index.applyPageChanges(store, ["family/ns800rt"]);
+
+		expect(index.search("Real-time")[0]?.pageId).toBe("family/ns800rt");
+		expect(index.search("W1C")[0]?.pageId).toBe("concept/w1c");
+		expect(index.sectionCount).toBe(5);
+	});
+});
