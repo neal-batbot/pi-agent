@@ -1,14 +1,14 @@
 import { isFlowControlError } from "@wiki-platform/contracts";
-import { html, LitElement, nothing, type TemplateResult } from "lit";
+import { html, LitElement, nothing, type PropertyValues, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
 import { unsafeHTML } from "lit/directives/unsafe-html.js";
-import { marked } from "marked";
 import type { PlatformApi, StoredMessage } from "../api.js";
-import type { ChatState, RunState } from "../run-state.js";
+import { renderMarkdownHtml } from "../markdown.js";
+import { showStreamingCursor, toolCardPresentation, toolTracePresentation } from "../presentation.js";
+import { type ChatState, type RunState, type ToolActivity, toolsFromRunEvents } from "../run-state.js";
 
 function renderMarkdown(text: string): ReturnType<typeof unsafeHTML> {
-	const html = marked.parse(text, { async: false }) as string;
-	return unsafeHTML(html);
+	return unsafeHTML(renderMarkdownHtml(text));
 }
 
 /**
@@ -26,14 +26,25 @@ export class ChatView extends LitElement {
 
 	@state() private draft = "";
 	@state() private feedbackSent?: string;
+	@state() private feedbackFailed?: string;
+	@state() private atBottom = true;
+	private followTranscript = true;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
 	}
 
+	protected override willUpdate(changedProperties: PropertyValues<this>): void {
+		const previousChat = changedProperties.get("chat");
+		if (previousChat && previousChat.messages !== this.chat.messages) {
+			this.followTranscript = true;
+			this.atBottom = true;
+		}
+	}
+
 	protected override updated(): void {
 		const transcript = this.querySelector(".transcript");
-		if (transcript) {
+		if (transcript && this.followTranscript) {
 			transcript.scrollTop = transcript.scrollHeight;
 		}
 	}
@@ -42,10 +53,17 @@ export class ChatView extends LitElement {
 		const run = this.chat.run;
 		return html`
 			<div class="thread">
-				<div class="transcript">
+				<div class="transcript" @scroll=${this.updateTranscriptFollow}>
 					${this.chat.messages.map((message) => this.renderMessage(message))} ${this.renderLiveAnswer(run)}
 					${this.renderError(run)} ${this.renderFeedback(run)}
 				</div>
+				${
+					this.atBottom
+						? nothing
+						: html`<button type="button" class="jump-latest" @click=${this.jumpToLatest}>
+							<span aria-hidden="true">↓</span>回到最新
+						</button>`
+				}
 				${this.renderComposer(run)}
 			</div>
 		`;
@@ -53,27 +71,102 @@ export class ChatView extends LitElement {
 
 	private renderMessage(message: StoredMessage): TemplateResult {
 		if (message.role === "assistant") {
-			return html`<div class="message assistant">${renderMarkdown(message.content)}</div>`;
+			const tools = message.toolEvents ? toolsFromRunEvents(message.toolEvents) : [];
+			return this.renderAssistantMessage(message.content, tools, false);
 		}
-		return html`<div class="message ${message.role}">${message.content}</div>`;
+		return html`
+			<article class="turn user-turn">
+				<div class="turn-label">问题</div>
+				<div class="message ${message.role}">${message.content}</div>
+			</article>
+		`;
 	}
 
 	private renderLiveAnswer(run: RunState): TemplateResult | typeof nothing {
-		if (!run.streaming && run.answer.length === 0) {
+		if (!run.streaming && run.answer.length === 0 && run.tools.length === 0) {
 			return nothing;
 		}
+		return this.renderAssistantMessage(
+			run.answer,
+			run.tools,
+			run.streaming,
+			run.queuePosition,
+			showStreamingCursor(run),
+		);
+	}
+
+	private renderAssistantMessage(
+		content: string,
+		tools: readonly ToolActivity[],
+		streaming: boolean,
+		queuePosition?: number,
+		showCursor = false,
+	): TemplateResult {
 		return html`
-			<div class="message assistant">
-				${
-					run.tools.length > 0
-						? html`<div class="tool-strip">
-							${run.tools.map((tool) => html`<span class="tool-card ${tool.status}" title=${tool.argsSummary}>${tool.tool}${tool.status === "ok" && tool.durationMs !== undefined ? ` · ${tool.durationMs}ms` : ""}</span>`)}
-						</div>`
-						: nothing
-				}
-				${run.queuePosition !== undefined ? html`<p class="empty">排队中，前面还有 ${run.queuePosition} 个请求。</p>` : nothing}
-				${run.streaming ? html`${renderMarkdown(run.answer)}<span aria-hidden="true">▌</span>` : renderMarkdown(run.answer)}
-			</div>
+			<article class="turn assistant-turn">
+				${tools.length > 0 ? this.renderToolTrace(tools, streaming) : nothing}
+				<section class="answer">
+					<div class="turn-label" aria-live="polite">${streaming ? "正在回答" : "回答"}</div>
+					<div class="message assistant">
+						${queuePosition !== undefined ? html`<p class="queue-status">排队中，前面还有 ${queuePosition} 个请求。</p>` : nothing}
+						${renderMarkdown(content)}
+						${showCursor ? html`<span class="streaming-cursor" aria-hidden="true">▌</span>` : nothing}
+					</div>
+				</section>
+			</article>
+		`;
+	}
+
+	private renderToolTrace(tools: readonly ToolActivity[], streaming: boolean): TemplateResult {
+		const presentation = toolTracePresentation(tools, streaming);
+		return html`
+			<details class="tool-trace" ?open=${presentation.defaultOpen}>
+				<summary class="trace-summary">
+					<span class="trace-disclosure" aria-hidden="true"></span>
+					<span>${presentation.summary}</span>
+					<span class="trace-state">${streaming ? "进行中" : "已完成"}</span>
+				</summary>
+				<div class="tool-trace-list">${presentation.tools.map((tool) => this.renderTool(tool))}</div>
+			</details>
+		`;
+	}
+
+	private renderTool(tool: ToolActivity): TemplateResult {
+		const presentation = toolCardPresentation(tool);
+		const duration = tool.durationMs !== undefined && tool.durationMs > 0 ? ` · ${tool.durationMs}ms` : "";
+		const outputClass = tool.outputPreview ? "" : "placeholder";
+
+		return html`
+			<details class="tool-call ${tool.status}" ?open=${tool.status === "running"}>
+				<summary>
+					<span class="tool-status" aria-hidden="true"></span>
+					<span class="tool-name">${tool.tool}</span>
+					${tool.displayInput.length > 0 ? html`<code>${tool.displayInput}</code>` : nothing}
+					<span class="tool-meta">${presentation.status}${duration}</span>
+				</summary>
+				<div class="tool-body">
+					${
+						tool.tool === "bash"
+							? html`
+								<div class="terminal">
+									<div class="terminal-label">命令与结果</div>
+									<pre><span class="tool-prompt">&gt;</span> ${tool.displayInput || "等待命令"}<span class="terminal-output ${outputClass}">\n\n${presentation.output}</span></pre>
+								</div>
+							`
+							: html`
+								<div class="tool-section">
+									<span>${presentation.inputLabel}</span>
+									<pre class=${tool.displayInput ? "" : "placeholder"}>${tool.displayInput || "未提供"}</pre>
+								</div>
+								<div class="tool-section">
+									<span>结果</span>
+									<pre class=${outputClass}>${presentation.output}</pre>
+								</div>
+							`
+					}
+					${presentation.truncated ? html`<p class="tool-truncated">预览已截断，仅显示部分结果。</p>` : nothing}
+				</div>
+			</details>
 		`;
 	}
 
@@ -114,6 +207,7 @@ export class ChatView extends LitElement {
 				<button type="button" @click=${() => this.sendFeedback(run.runId!, "helpful")}>有帮助</button>
 				<button type="button" @click=${() => this.sendFeedback(run.runId!, "not_helpful")}>没帮助</button>
 				<button type="button" @click=${() => this.sendFeedback(run.runId!, "problem_report")}>报告问题</button>
+				${this.feedbackFailed === run.runId ? html`<span class="feedback-error" role="alert">反馈提交失败，请重试。</span>` : nothing}
 			</div>
 		`;
 	}
@@ -149,14 +243,40 @@ export class ChatView extends LitElement {
 		if (content.length === 0 || this.busy) {
 			return;
 		}
+		this.followTranscript = true;
 		this.draft = "";
 		this.onSend?.(content);
 	}
 
 	private async sendFeedback(runId: string, rating: "helpful" | "not_helpful" | "problem_report"): Promise<void> {
-		await this.api?.sendFeedback(runId, rating).catch(() => undefined);
-		this.feedbackSent = runId;
+		this.feedbackFailed = undefined;
+		try {
+			const result = await this.api?.sendFeedback(runId, rating);
+			if (!result?.recorded) {
+				throw new Error("Feedback was not recorded");
+			}
+			this.feedbackSent = runId;
+		} catch {
+			this.feedbackFailed = runId;
+		}
 	}
+
+	private updateTranscriptFollow(): void {
+		const transcript = this.querySelector(".transcript");
+		if (transcript) {
+			this.followTranscript = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight <= 64;
+			this.atBottom = this.followTranscript;
+		}
+	}
+
+	private readonly jumpToLatest = (): void => {
+		const transcript = this.querySelector(".transcript");
+		if (transcript) {
+			transcript.scrollTo({ top: transcript.scrollHeight, behavior: "smooth" });
+		}
+		this.followTranscript = true;
+		this.atBottom = true;
+	};
 }
 
 customElements.define("wiki-chat", ChatView);

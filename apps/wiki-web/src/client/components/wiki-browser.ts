@@ -1,6 +1,8 @@
 import { html, LitElement, type TemplateResult } from "lit";
 import { property, state } from "lit/decorators.js";
+import { unsafeHTML } from "lit/directives/unsafe-html.js";
 import type { PlatformApi, WikiPageView, WikiSearchHit } from "../api.js";
+import { renderMarkdownHtml } from "../markdown.js";
 
 /**
  * Read-only browsing of the Published Wiki.
@@ -19,6 +21,7 @@ export class WikiBrowser extends LitElement {
 	@state() private hits: WikiSearchHit[] = [];
 	@state() private page?: WikiPageView;
 	@state() private error?: string;
+	@state() private navigatorOpen = false;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
@@ -31,27 +34,26 @@ export class WikiBrowser extends LitElement {
 
 	override render(): TemplateResult {
 		return html`
-			<div class="pages">
-				<input
-					type="search"
-					placeholder="搜索 Wiki"
-					aria-label="搜索 Wiki"
-					.value=${this.query}
-					@input=${(event: Event) => this.search((event.target as HTMLInputElement).value)}
-				/>
-				${this.query.trim().length > 0 ? this.renderHits() : this.renderIndex()}
-			</div>
-			<div class="page">${this.renderPage()}</div>
+			<aside class="pages" ?data-open=${this.navigatorOpen} aria-label="知识库页面">
+				<header class="wiki-navigator-header"><div><span class="eyebrow">已发布知识</span><h1>知识库</h1></div><button type="button" class="wiki-nav-close" @click=${() => {
+					this.navigatorOpen = false;
+				}}>关闭</button></header>
+				<div class="wiki-search"><input type="search" placeholder="搜索 Wiki" aria-label="搜索 Wiki" .value=${this.query} @input=${(event: Event) => this.search((event.target as HTMLInputElement).value)} /></div>
+				<div class="wiki-page-list">${this.query.trim().length > 0 ? this.renderHits() : this.renderIndex()}</div>
+			</aside>
+			<main class="page"><header class="wiki-page-header"><div><span class="eyebrow">参考资料</span><h1>${this.page?.frontmatter.title ?? "选择一页开始阅读"}</h1></div><button type="button" class="wiki-nav-open" @click=${() => {
+				this.navigatorOpen = true;
+			}}>页面</button></header>${this.renderPage()}</main>
 		`;
 	}
 
 	private renderIndex(): TemplateResult {
 		return html`
-			<ul style="list-style:none;margin:0;padding:0">
+			<ul>
 				${this.pageIds.map(
 					(pageId) => html`
 						<li>
-							<button type="button" style="width:100%;text-align:left;border-color:transparent" @click=${() => this.open(pageId)}>${pageId}</button>
+							<button type="button" @click=${() => this.open(pageId)}>${pageId}</button>
 						</li>
 					`,
 				)}
@@ -88,7 +90,7 @@ export class WikiBrowser extends LitElement {
 		return html`
 			<article>
 				<h2>${this.page.frontmatter.title}</h2>
-				<pre>${this.page.body}</pre>
+				<div class="page-body">${unsafeHTML(renderMarkdownHtml(this.page.body))}</div>
 				<div class="sources">
 					<div>来源：${this.page.frontmatter.sources.join("、") || "（未列出）"}</div>
 					<div>依据语料修订：${this.page.frontmatter.corpusRevision}</div>
@@ -121,6 +123,7 @@ export class WikiBrowser extends LitElement {
 	}
 
 	private async open(pageId: string): Promise<void> {
+		this.navigatorOpen = false;
 		this.error = undefined;
 		try {
 			this.page = (await this.api?.wikiPage(pageId))?.page;

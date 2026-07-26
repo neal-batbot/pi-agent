@@ -1,0 +1,103 @@
+// @vitest-environment jsdom
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PlatformApi } from "../src/client/api.js";
+import { ChatView } from "../src/client/components/chat-view.js";
+import { initialChatState, reduceRunEvent } from "../src/client/run-state.js";
+
+const AT = "2026-07-25T00:00:00.000Z";
+
+afterEach(() => {
+	document.body.replaceChildren();
+});
+
+describe("chat view integration", () => {
+	it("opens a running tool and closes it when the tool completes", async () => {
+		const view = new ChatView();
+		let chat = reduceRunEvent(initialChatState(), {
+			type: "tool_start",
+			runId: "r1",
+			seq: 0,
+			toolCallId: "t1",
+			tool: "bash",
+			argsSummary: "pwd",
+			displayInput: "pwd",
+			at: AT,
+		});
+		chat = { ...chat, run: { ...chat.run, streaming: true } };
+		view.chat = chat;
+		document.body.append(view);
+		await view.updateComplete;
+
+		expect(view.querySelector<HTMLDetailsElement>(".tool-trace")?.open).toBe(true);
+		expect(view.querySelector<HTMLDetailsElement>(".tool-call")?.open).toBe(true);
+
+		view.chat = reduceRunEvent(chat, {
+			type: "tool_end",
+			runId: "r1",
+			seq: 1,
+			toolCallId: "t1",
+			tool: "bash",
+			ok: true,
+			durationMs: 5,
+			truncated: false,
+			outputPreview: "/repo",
+			outputTruncated: false,
+			at: AT,
+		});
+		view.chat = { ...view.chat, run: { ...view.chat.run, streaming: false } };
+		await view.updateComplete;
+
+		expect(view.querySelector<HTMLDetailsElement>(".tool-trace")?.open).toBe(false);
+		expect(view.querySelector<HTMLDetailsElement>(".tool-call")?.open).toBe(false);
+	});
+
+	it("keeps failed feedback retryable instead of reporting success", async () => {
+		const sendFeedback = vi.fn().mockRejectedValue(new Error("offline"));
+		const view = new ChatView();
+		view.api = { sendFeedback } as unknown as PlatformApi;
+		view.chat = {
+			messages: [],
+			run: {
+				runId: "r1",
+				streaming: false,
+				answer: "完成",
+				tools: [],
+				outcome: "completed",
+				lastSeq: 1,
+			},
+		};
+		document.body.append(view);
+		await view.updateComplete;
+
+		const helpful = [...view.querySelectorAll("button")].find((button) => button.textContent === "有帮助");
+		helpful?.click();
+		await vi.waitFor(() => expect(view.textContent).toContain("反馈提交失败，请重试。"));
+
+		expect(view.textContent).not.toContain("反馈已记录");
+		expect(helpful?.isConnected).toBe(true);
+	});
+
+	it("offers a jump-to-latest affordance when the reader scrolls away from the bottom", async () => {
+		const view = new ChatView();
+		view.chat = initialChatState([{ id: "m1", role: "assistant", content: "答案", createdAt: AT }]);
+		document.body.append(view);
+		await view.updateComplete;
+		expect(view.querySelector(".jump-latest")).toBeNull();
+
+		const transcript = view.querySelector(".transcript") as HTMLElement;
+		Object.defineProperty(transcript, "scrollHeight", { value: 1000, configurable: true });
+		Object.defineProperty(transcript, "clientHeight", { value: 300, configurable: true });
+		transcript.scrollTop = 100;
+		transcript.scrollTo = (() => {}) as Element["scrollTo"];
+		transcript.dispatchEvent(new Event("scroll"));
+		await view.updateComplete;
+
+		const jump = view.querySelector<HTMLButtonElement>(".jump-latest");
+		expect(jump).not.toBeNull();
+
+		jump?.click();
+		await view.updateComplete;
+		expect(view.querySelector(".jump-latest")).toBeNull();
+	});
+});

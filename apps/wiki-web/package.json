@@ -21,11 +21,13 @@
 		"@wiki-platform/pages": "0.1.0",
 		"@wiki-platform/vfs": "0.1.0",
 		"@wiki-platform/worker": "0.1.0",
+		"dompurify": "^3.4.12",
 		"lit": "^3.3.1",
 		"vite": "^7.2.4",
 		"vitest": "^4.0.15"
 	},
 	"devDependencies": {
+		"jsdom": "^27.0.1",
 		"tsx": "^4.20.3",
 		"typescript": "^5.9.2"
 	},

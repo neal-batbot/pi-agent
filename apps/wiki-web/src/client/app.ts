@@ -3,11 +3,48 @@ import { state } from "lit/decorators.js";
 import { type HealthView, PlatformApi, type SessionSummary } from "./api.js";
 import "./components/chat-view.js";
 import "./components/wiki-browser.js";
-import { appendLocalUserMessage, type ChatState, initialChatState, reduceRunEvent } from "./run-state.js";
+import {
+	appendLocalUserMessage,
+	type ChatState,
+	initialChatState,
+	reduceRunEvent,
+	replaceWithStoredMessages,
+} from "./run-state.js";
+import { presentSessions, relativeSessionTime } from "./session-presentation.js";
 import { RunStream } from "./sse-client.js";
-import { chatStyles, shellStyles, themeStyles, wikiStyles } from "./styles.js";
+import { chatStyles, shellStyles, themeStyles, wikiStyles, workbenchStyles } from "./styles.js";
 
 type Workspace = "chat" | "wiki";
+
+const NAVIGATOR_WIDTH_KEY = "wiki.navigatorWidth";
+const NAVIGATOR_WIDTH_DEFAULT = 320;
+const NAVIGATOR_WIDTH_MIN = 240;
+const NAVIGATOR_WIDTH_MAX = 420;
+
+function clampNavigatorWidth(width: number): number {
+	return Math.min(NAVIGATOR_WIDTH_MAX, Math.max(NAVIGATOR_WIDTH_MIN, Math.round(width)));
+}
+
+function readStoredNavigatorWidth(): number {
+	try {
+		const stored = Number(window.localStorage.getItem(NAVIGATOR_WIDTH_KEY));
+		return Number.isFinite(stored) && stored > 0 ? clampNavigatorWidth(stored) : NAVIGATOR_WIDTH_DEFAULT;
+	} catch {
+		return NAVIGATOR_WIDTH_DEFAULT;
+	}
+}
+
+function persistNavigatorWidth(width?: number): void {
+	try {
+		if (width === undefined) {
+			window.localStorage.removeItem(NAVIGATOR_WIDTH_KEY);
+		} else {
+			window.localStorage.setItem(NAVIGATOR_WIDTH_KEY, String(width));
+		}
+	} catch {
+		// Private-mode storage failures only lose the remembered width.
+	}
+}
 
 /**
  * The application shell.
@@ -31,6 +68,11 @@ export class WikiApp extends LitElement {
 	@state() private health?: HealthView;
 	@state() private busy = false;
 	@state() private notice?: string;
+	@state() private sessionQuery = "";
+	@state() private navigatorOpen = false;
+	@state() private railCollapsed = false;
+	@state() private focusMode = false;
+	@state() private navigatorWidth = NAVIGATOR_WIDTH_DEFAULT;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
@@ -39,78 +81,228 @@ export class WikiApp extends LitElement {
 	override connectedCallback(): void {
 		super.connectedCallback();
 		injectStyles();
+		this.navigatorWidth = readStoredNavigatorWidth();
+		window.addEventListener("keydown", this.onGlobalKeydown);
 		void this.boot();
 	}
 
 	override disconnectedCallback(): void {
 		super.disconnectedCallback();
-		this.stream?.close();
+		window.removeEventListener("keydown", this.onGlobalKeydown);
+		this.stopFollowing();
+	}
+
+	protected override updated(): void {
+		this.toggleAttribute("data-rail-collapsed", this.railCollapsed);
+		this.toggleAttribute("data-focus-mode", this.focusMode);
+		this.style.setProperty("--navigator-width", `${this.navigatorWidth}px`);
+	}
+
+	private readonly onGlobalKeydown = (event: KeyboardEvent): void => {
+		const mod = event.metaKey || event.ctrlKey;
+		if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "b") {
+			event.preventDefault();
+			this.railCollapsed = !this.railCollapsed;
+			return;
+		}
+		if (mod && !event.shiftKey && !event.altKey && event.key === ".") {
+			event.preventDefault();
+			this.focusMode = !this.focusMode;
+			return;
+		}
+		if (mod && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "k") {
+			event.preventDefault();
+			this.focusSearch();
+			return;
+		}
+		if (event.key === "Escape" && this.navigatorOpen) {
+			this.navigatorOpen = false;
+		}
+	};
+
+	private focusSearch(): void {
+		// The drawer variants only apply on narrow screens; opening them is a no-op
+		// on desktop where the lists are always visible.
+		if (this.workspace === "chat") {
+			this.navigatorOpen = true;
+			this.focusMode = false;
+		}
+		requestAnimationFrame(() => {
+			this.querySelector<HTMLInputElement>(".navigator-actions input, .wiki-search input")?.focus();
+		});
 	}
 
 	override render(): TemplateResult {
 		return html`
-			<div class="topbar">
-				<span class="brand">NOVOSENSE MCU / DSP 知识库</span>
-				<nav>
-					<button type="button" aria-current=${this.workspace === "chat" ? "page" : nothing} @click=${() => this.switchTo("chat")}>问答</button>
-					<button type="button" aria-current=${this.workspace === "wiki" ? "page" : nothing} @click=${() => this.switchTo("wiki")}>知识库</button>
-				</nav>
-				<span class="spacer"></span>
-				${
-					this.health
-						? html`<span class="meta"
-							>${this.health.domainPack.id}@${this.health.domainPack.version} · 语料 ${this.health.corpusRevision.slice(0, 19)} · Agent
-							${this.health.runtime.runningAgents}/${this.health.runtime.capacity}</span
-						>`
-						: nothing
-				}
-			</div>
-			${this.notice ? html`<div class="banner error" style="margin:8px 16px">${this.notice}</div>` : nothing}
-			<div class="workspace">
-				<div class="sidebar">
-					<header>
-						<span>会话</span>
-						<button type="button" @click=${() => this.createSession()}>新建</button>
-					</header>
-					<ul>
-						${this.sessions.map(
-							(session) => html`
-								<li>
-									<button type="button" aria-current=${session.id === this.currentSessionId ? "true" : nothing} @click=${() => this.openSession(session.id)}>
-										${session.title || "未命名会话"}
-									</button>
-								</li>
-							`,
-						)}
-					</ul>
-					${
-						this.currentSessionId
-							? html`<div style="padding:8px"><button type="button" @click=${() => this.deleteCurrentSession()}>删除当前会话</button></div>`
-							: nothing
-					}
-				</div>
-				${this.workspace === "chat" ? this.renderChat() : html`<wiki-browser .api=${this.api}></wiki-browser>`}
+			${this.renderTopbar()}
+			<header class="compact-topbar">
+				<button type="button" class="compact-menu" aria-label="打开导航" @click=${() => {
+					this.navigatorOpen = true;
+				}}>会话</button>
+				<span>${this.workspace === "chat" ? "问答工作台" : "知识库"}</span>
+				<button type="button" class="compact-workspace" @click=${() => this.switchTo(this.workspace === "chat" ? "wiki" : "chat")}
+					>${this.workspace === "chat" ? "知识库" : "问答"}</button
+				>
+			</header>
+			${this.notice ? html`<div class="banner error app-notice" role="alert">${this.notice}</div>` : nothing}
+			<div class="workspace ${this.workspace === "wiki" ? "wiki-workspace" : "chat-workspace"}">
+				${this.renderRail()}
+				${this.workspace === "chat" ? html`${this.renderSessionNavigator()}${this.renderChat()}` : html`<wiki-browser .api=${this.api}></wiki-browser>`}
 			</div>
 		`;
 	}
 
+	private renderTopbar(): TemplateResult {
+		return html`
+			<header class="app-topbar">
+				<button
+					type="button"
+					class="topbar-toggle rail-toggle"
+					aria-label="折叠侧栏"
+					aria-pressed=${this.railCollapsed ? "true" : "false"}
+					title="折叠侧栏 (⌘B)"
+					@click=${() => {
+						this.railCollapsed = !this.railCollapsed;
+					}}
+				>
+					<span aria-hidden="true">▤</span>
+				</button>
+				<div class="top-brand"><span class="rail-mark">N</span><span>NOVOSENSE</span></div>
+				<span class="top-crumb" aria-hidden="true">/</span>
+				<span class="top-context">${this.workspace === "chat" ? "问答工作台" : "知识库"}</span>
+				<span class="top-spacer"></span>
+				<button
+					type="button"
+					class="topbar-toggle focus-toggle"
+					aria-label="专注模式"
+					aria-pressed=${this.focusMode ? "true" : "false"}
+					title="专注模式 (⌘.)"
+					@click=${() => {
+						this.focusMode = !this.focusMode;
+					}}
+				>
+					<span aria-hidden="true">◫</span>
+				</button>
+			</header>
+		`;
+	}
+
+	private renderRail(): TemplateResult {
+		return html`
+			<aside class="app-rail" aria-label="工作区">
+				<button type="button" class="rail-new primary" @click=${() => {
+					this.switchTo("chat");
+					void this.createSession();
+				}}><span aria-hidden="true">＋</span>新建会话</button>
+				<nav class="rail-nav">
+					<button type="button" aria-current=${this.workspace === "chat" ? "page" : nothing} @click=${() => this.switchTo("chat")}>
+						<span aria-hidden="true">◉</span>问答
+						${this.sessions.length > 0 ? html`<small class="rail-count">${this.sessions.length}</small>` : nothing}
+					</button>
+					<button type="button" aria-current=${this.workspace === "wiki" ? "page" : nothing} @click=${() => this.switchTo("wiki")}>
+						<span aria-hidden="true">▤</span>知识库
+						${this.health && this.health.wiki.sections > 0 ? html`<small class="rail-count">${this.health.wiki.sections}</small>` : nothing}
+					</button>
+				</nav>
+				${
+					this.health
+						? html`<div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span>语料已连接</span><small>${this.health.runtime.runningAgents}/${this.health.runtime.capacity} Agent</small></div>`
+						: nothing
+				}
+			</aside>
+		`;
+	}
+
+	private renderSessionNavigator(): TemplateResult {
+		const groups = presentSessions(this.sessions, this.sessionQuery);
+		return html`
+			<aside class="navigator" ?data-open=${this.navigatorOpen} aria-label="会话列表">
+				<header class="navigator-header">
+					<div><span class="eyebrow">问答记录</span><h1>所有会话</h1></div>
+					<button type="button" class="navigator-close" aria-label="关闭会话列表" @click=${() => {
+						this.navigatorOpen = false;
+					}}>关闭</button>
+				</header>
+				<div class="navigator-actions">
+					<button type="button" class="primary nav-new" @click=${() => this.createSession()}>新建会话</button>
+					<input type="search" placeholder="筛选会话" aria-label="筛选会话" .value=${this.sessionQuery} @input=${(
+						event: Event,
+					) => {
+						this.sessionQuery = (event.target as HTMLInputElement).value;
+					}} />
+				</div>
+				<div class="session-list">
+					${
+						groups.length === 0
+							? html`<p class="navigator-empty">${this.sessions.length === 0 ? "还没有会话。创建一个问题开始调查。" : "没有匹配的会话。"}</p>`
+							: groups.map(
+									(group) => html`
+						<section class="session-group"><h2>${group.label}</h2><ul>${group.sessions.map(
+							(session) => html`
+							<li class="session-row"><button type="button" class="session-open" aria-current=${session.id === this.currentSessionId ? "true" : nothing} @click=${() => this.openSession(session.id)}>
+								<span>${session.title || "未命名会话"}</span><small>${relativeSessionTime(session.updatedAt)}</small>
+							</button><button type="button" class="session-delete" aria-label="删除会话：${session.title || "未命名会话"}" title="删除会话" @click=${() => this.deleteSession(session.id)}>✕</button></li>`,
+						)}</ul></section>`,
+								)
+					}
+				</div>
+				<div
+					class="panel-sash"
+					role="separator"
+					aria-orientation="vertical"
+					aria-label="调整会话列表宽度"
+					title="拖拽调整宽度，双击恢复默认"
+					@pointerdown=${this.startNavigatorResize}
+					@dblclick=${this.resetNavigatorWidth}
+				></div>
+			</aside>
+		`;
+	}
+
+	private readonly startNavigatorResize = (event: PointerEvent): void => {
+		event.preventDefault();
+		const startX = event.clientX;
+		const startWidth = this.navigatorWidth;
+		this.toggleAttribute("data-resizing", true);
+		const onMove = (moveEvent: PointerEvent): void => {
+			this.navigatorWidth = clampNavigatorWidth(startWidth + (moveEvent.clientX - startX));
+		};
+		const onUp = (): void => {
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", onUp);
+			this.toggleAttribute("data-resizing", false);
+			persistNavigatorWidth(this.navigatorWidth);
+		};
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", onUp);
+	};
+
+	private readonly resetNavigatorWidth = (): void => {
+		this.navigatorWidth = NAVIGATOR_WIDTH_DEFAULT;
+		persistNavigatorWidth(undefined);
+	};
+
 	private renderChat(): TemplateResult {
 		if (!this.currentSessionId) {
-			return html`<div class="empty">新建一个会话开始提问。</div>`;
+			return html`<main class="main-panel empty-panel"><div class="empty"><span class="eyebrow">调查工作台</span><h1>从一个器件问题开始</h1><p>新建会话后，Agent 会在已挂载的技术语料中调查并保留可追溯的过程。</p><button type="button" class="primary" @click=${() => this.createSession()}>新建会话</button></div></main>`;
 		}
 		return html`
-			<wiki-chat
-				.chat=${this.chat}
-				.api=${this.api}
-				.busy=${this.busy}
-				.onSend=${(content: string) => this.send(content)}
-				.onAbort=${() => this.abort()}
-			></wiki-chat>
+			<main class="main-panel">
+				<header class="main-header"><div><span class="eyebrow">当前会话</span><h1>${this.currentSession?.title || "未命名会话"}</h1></div><div class="main-actions"><button type="button" class="mobile-only" @click=${() => {
+					this.navigatorOpen = true;
+				}}>会话</button><button type="button" class="danger-action" @click=${() => this.deleteCurrentSession()}>删除</button></div></header>
+				<wiki-chat .chat=${this.chat} .api=${this.api} .busy=${this.busy} .onSend=${(content: string) => this.send(content)} .onAbort=${() => this.abort()}></wiki-chat>
+			</main>
 		`;
+	}
+
+	private get currentSession(): SessionSummary | undefined {
+		return this.sessions.find((session) => session.id === this.currentSessionId);
 	}
 
 	private switchTo(workspace: Workspace): void {
 		this.workspace = workspace;
+		this.navigatorOpen = false;
 	}
 
 	private async boot(): Promise<void> {
@@ -136,24 +328,37 @@ export class WikiApp extends LitElement {
 	}
 
 	private async openSession(sessionId: string): Promise<void> {
-		this.stream?.close();
+		this.stopFollowing();
 		this.currentSessionId = sessionId;
+		this.navigatorOpen = false;
 		const loaded = await this.api.getSession(sessionId);
+		if (this.currentSessionId !== sessionId) {
+			return;
+		}
 		this.chat = initialChatState(loaded.messages);
 	}
 
 	private async deleteCurrentSession(): Promise<void> {
-		if (!this.currentSessionId) {
-			return;
+		if (this.currentSessionId) {
+			await this.deleteSession(this.currentSessionId);
 		}
-		await this.api.deleteSession(this.currentSessionId);
-		this.currentSessionId = undefined;
-		this.chat = initialChatState();
+	}
+
+	private async deleteSession(sessionId: string): Promise<void> {
+		if (this.currentSessionId === sessionId) {
+			this.stopFollowing();
+		}
+		await this.api.deleteSession(sessionId);
+		if (this.currentSessionId === sessionId) {
+			this.currentSessionId = undefined;
+			this.chat = initialChatState();
+		}
 		await this.refreshSessions();
 	}
 
 	private async send(content: string): Promise<void> {
-		if (!this.currentSessionId) {
+		const sessionId = this.currentSessionId;
+		if (!sessionId) {
 			return;
 		}
 		this.notice = undefined;
@@ -163,42 +368,66 @@ export class WikiApp extends LitElement {
 		this.busy = true;
 
 		try {
-			const { runId } = await this.api.sendMessage(this.currentSessionId, content);
-			this.follow(runId);
+			const { runId } = await this.api.sendMessage(sessionId, content);
+			if (this.currentSessionId !== sessionId) {
+				return;
+			}
+			this.follow(runId, sessionId);
 		} catch (error) {
+			if (this.currentSessionId !== sessionId) {
+				return;
+			}
 			this.busy = false;
 			this.chat = { ...this.chat, run: { ...this.chat.run, streaming: false } };
 			this.notice = error instanceof Error ? error.message : String(error);
 		}
 	}
 
-	private follow(runId: string): void {
+	private follow(runId: string, sessionId: string): void {
 		this.stream?.close();
-		this.stream = new RunStream({
+		let stream: RunStream;
+		stream = new RunStream({
 			runId,
 			urlFor: (id, lastEventId) => this.api.eventsUrl(id, lastEventId),
 			onEvent: (event) => {
+				if (this.currentSessionId !== sessionId || this.stream !== stream) {
+					return;
+				}
 				this.chat = reduceRunEvent(this.chat, event);
 			},
 			onClose: (reason) => {
+				if (this.currentSessionId !== sessionId || this.stream !== stream) {
+					return;
+				}
+				this.stream = undefined;
 				this.busy = false;
 				if (reason === "failed") {
 					this.notice = "与服务器的连接中断，回答可能不完整。重新打开这个会话可以看到已保存的内容。";
 				}
-				void this.reloadAfterRun();
+				void this.reloadAfterRun(sessionId, runId);
 			},
 		});
+		this.stream = stream;
 	}
 
-	private async reloadAfterRun(): Promise<void> {
-		if (!this.currentSessionId) {
+	private async reloadAfterRun(sessionId: string, runId: string): Promise<void> {
+		if (this.currentSessionId !== sessionId || this.chat.run.runId !== runId) {
 			return;
 		}
 		// The server assembled and persisted the final answer; reloading replaces the
 		// streamed fragment with the stored message.
-		const loaded = await this.api.getSession(this.currentSessionId);
-		this.chat = { messages: loaded.messages, run: { ...this.chat.run, answer: "" } };
+		const loaded = await this.api.getSession(sessionId);
+		if (this.currentSessionId !== sessionId) {
+			return;
+		}
+		this.chat = replaceWithStoredMessages(this.chat, loaded.messages, runId);
 		await this.refreshSessions();
+	}
+
+	private stopFollowing(): void {
+		this.stream?.close();
+		this.stream = undefined;
+		this.busy = false;
 	}
 
 	private async abort(): Promise<void> {
@@ -217,7 +446,9 @@ function injectStyles(): void {
 	}
 	stylesInjected = true;
 	const element = document.createElement("style");
-	element.textContent = [themeStyles, shellStyles, chatStyles, wikiStyles].map((sheet) => sheet.cssText).join("\n");
+	element.textContent = [themeStyles, shellStyles, workbenchStyles, chatStyles, wikiStyles]
+		.map((sheet) => sheet.cssText)
+		.join("\n");
 	document.head.append(element);
 }
 
