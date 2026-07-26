@@ -1,8 +1,5 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { Workspace } from "../shared/types.js";
-
-const execFileAsync = promisify(execFile);
+import { execGit } from "./git-exec.js";
 
 export interface WorkspaceGitStatus {
 	available: boolean;
@@ -15,7 +12,7 @@ export async function getWorkspaceGitStatus(workspace: Workspace): Promise<Works
 		return { available: false, lines: ["Not a git workspace"] };
 	}
 	try {
-		const { stdout } = await execFileAsync("git", ["-C", workspace.path, "status", "--short", "--branch"]);
+		const { stdout } = await execGit(["-C", workspace.path, "status", "--short", "--branch"]);
 		const lines = stdout.trim().split("\n").filter(Boolean);
 		const branchLine = lines.find((line) => line.startsWith("## "));
 		return {

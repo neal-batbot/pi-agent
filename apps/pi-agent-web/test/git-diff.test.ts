@@ -6,8 +6,20 @@ import { describe, expect, it } from "vitest";
 import { getWorkspaceGitDiff } from "../src/server/git-diff.js";
 import type { Workspace } from "../src/shared/types.js";
 
+/**
+ * Runs git against the temp fixture only. Git hooks export GIT_DIR and
+ * GIT_INDEX_FILE into their environment; if this test runs under a pre-commit
+ * hook and inherits them, `git init` re-initializes the REAL repository as
+ * bare and `git config` writes into its config. Stripping the variables pins
+ * every command to `cwd`.
+ */
 function git(cwd: string, args: string[]): void {
-	execFileSync("git", args, { cwd, stdio: "ignore" });
+	const env = { ...process.env };
+	delete env.GIT_DIR;
+	delete env.GIT_WORK_TREE;
+	delete env.GIT_INDEX_FILE;
+	delete env.GIT_COMMON_DIR;
+	execFileSync("git", args, { cwd, stdio: "ignore", env });
 }
 
 describe("git diff", () => {

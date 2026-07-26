@@ -1,10 +1,7 @@
-import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename } from "node:path";
-import { promisify } from "node:util";
 import type { Project, Workspace } from "../shared/types.js";
-
-const execFileAsync = promisify(execFile);
+import { execGit } from "./git-exec.js";
 
 function workspaceId(projectId: string, path: string): string {
 	const digest = createHash("sha256").update(`${projectId}\0${path}`).digest("hex").slice(0, 16);
@@ -43,7 +40,7 @@ export function parseGitWorktreePorcelain(output: string, projectId: string): Wo
 
 export async function discoverWorkspaces(project: Project): Promise<Workspace[]> {
 	try {
-		const { stdout } = await execFileAsync("git", ["-C", project.path, "worktree", "list", "--porcelain"]);
+		const { stdout } = await execGit(["-C", project.path, "worktree", "list", "--porcelain"]);
 		const workspaces = parseGitWorktreePorcelain(stdout, project.id);
 		if (workspaces.length > 0) {
 			return workspaces;

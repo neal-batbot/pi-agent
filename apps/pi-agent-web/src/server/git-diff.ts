@@ -1,9 +1,7 @@
-import { execFile } from "node:child_process";
-import { promisify } from "node:util";
 import type { Workspace, WorkspaceGitDiff, WorkspaceGitDiffFile } from "../shared/types.js";
+import { execGit } from "./git-exec.js";
 import { getWorkspaceGitStatus } from "./git-status.js";
 
-const execFileAsync = promisify(execFile);
 const MAX_DIFF_FILES = 12;
 const MAX_DIFF_BYTES = 12_000;
 const GIT_MAX_BUFFER = 5_000_000;
@@ -54,7 +52,7 @@ async function readDiffForPath(
 ): Promise<string> {
 	if (status === "untracked") return "Untracked file";
 	try {
-		const { stdout } = await execFileAsync("git", ["-C", workspace.path, "diff", "--", path], {
+		const { stdout } = await execGit(["-C", workspace.path, "diff", "--", path], {
 			maxBuffer: GIT_MAX_BUFFER,
 		});
 		return stdout.length > MAX_DIFF_BYTES ? `${stdout.slice(0, MAX_DIFF_BYTES)}\n... diff truncated ...` : stdout;
@@ -69,8 +67,8 @@ export async function getWorkspaceGitDiff(workspace: Workspace): Promise<Workspa
 	}
 	try {
 		const [{ stdout: nameStatusOutput }, { stdout: numstatOutput }, status] = await Promise.all([
-			execFileAsync("git", ["-C", workspace.path, "status", "--short"], { maxBuffer: GIT_MAX_BUFFER }),
-			execFileAsync("git", ["-C", workspace.path, "diff", "--numstat"], { maxBuffer: GIT_MAX_BUFFER }),
+			execGit(["-C", workspace.path, "status", "--short"], { maxBuffer: GIT_MAX_BUFFER }),
+			execGit(["-C", workspace.path, "diff", "--numstat"], { maxBuffer: GIT_MAX_BUFFER }),
 			getWorkspaceGitStatus(workspace),
 		]);
 		const stats = parseNumstat(numstatOutput);
