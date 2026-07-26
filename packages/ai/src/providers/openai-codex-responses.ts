@@ -47,7 +47,8 @@ import { buildBaseOptions } from "./simple-options.js";
 // Configuration
 // ============================================================================
 
-const DEFAULT_CODEX_BASE_URL = "https://chatgpt.com/backend-api";
+const DEFAULT_CODEX_BASE_URL =
+	process.env.BARBOT_OPENAI_BASE_URL || process.env.OPENAI_BASE_URL || "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH = "https://api.openai.com/auth" as const;
 const MAX_RETRIES = 3;
 const BASE_DELAY_MS = 1000;

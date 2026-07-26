@@ -1,0 +1,30 @@
+{
+	"name": "@earendil-works/pi-agent-web",
+	"version": "0.0.0",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"check": "biome check --write --error-on-warnings . && tsc --noEmit && vitest run && npm run check:browser-contract && npm run check:browser-e2e && npm run check:release-readiness",
+		"check:browser-contract": "node scripts/check-browser-contract.mjs",
+		"check:browser-e2e": "node scripts/check-browser-e2e.mjs",
+		"check:release-readiness": "node scripts/check-release-readiness.mjs",
+		"test": "vitest run",
+		"start": "tsx src/server/index.ts",
+		"dev:client": "vite --host 127.0.0.1 --port 8505",
+		"dev:server": "tsx watch src/server/index.ts"
+	},
+	"dependencies": {
+		"@earendil-works/pi-agent-core": "^0.74.0",
+		"@earendil-works/pi-ai": "^0.74.0",
+		"@earendil-works/pi-coding-agent": "^0.74.0",
+		"@earendil-works/pi-web-ui": "^0.74.0",
+		"lit": "^3.3.1",
+		"vite": "^7.2.4",
+		"vitest": "^4.0.15"
+	},
+	"devDependencies": {
+		"@playwright/test": "^1.60.0",
+		"typescript": "^5.9.2"
+	}
+}

@@ -20,13 +20,24 @@ const BARBOT_USAGE_APP_ID = process.env.BARBOT_USAGE_APP_ID || "pi-web-ui";
 const BARBOT_USAGE_MODEL = process.env.BARBOT_USAGE_MODEL || "mcuAgent_v2";
 const BARBOT_USAGE_PROVIDER = process.env.BARBOT_USAGE_PROVIDER || "dify";
 const OPENAI_COMPAT_BASE_URL = (
+	process.env.BARBOT_OPENAI_BASE_URL ||
 	process.env.NEXTOPENAI_BASE_URL ||
 	process.env.OPENAI_BASE_URL ||
-	"https://dragoncode.codes"
+	"https://harveycodeai.com/v1"
 ).replace(/\/+$/, "");
-const OPENAI_COMPAT_API_KEY = process.env.NEXTOPENAI_API_KEY || process.env.OPENAI_API_KEY || "";
-const OPENAI_COMPAT_PROVIDER = process.env.NEXTOPENAI_PROVIDER || "test_dragoncode";
-const OPENAI_COMPAT_MODELS = (process.env.NEXTOPENAI_MODELS || process.env.OPENAI_MODEL || "gpt-5.5")
+const OPENAI_COMPAT_API_KEY =
+	process.env.BARBOT_OPENAI_API_KEY ||
+	process.env.NEXTOPENAI_API_KEY ||
+	process.env.OPENAI_API_KEY ||
+	process.env.BARBOT_API_KEY ||
+	"";
+const OPENAI_COMPAT_PROVIDER = process.env.NEXTOPENAI_PROVIDER || "barbot-harvey";
+const OPENAI_COMPAT_MODELS = (
+	process.env.BARBOT_OPENAI_MODELS ||
+	process.env.NEXTOPENAI_MODELS ||
+	process.env.OPENAI_MODEL ||
+	"gpt-5.3-codex,gpt-5.2,gpt-5.4"
+)
 	.split(",")
 	.map((model) => model.trim())
 	.filter(Boolean);

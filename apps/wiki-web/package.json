@@ -1,0 +1,37 @@
+{
+	"name": "@wiki-platform/web",
+	"version": "0.1.0",
+	"description": "LLM Wiki Platform control plane: HTTP API, SSE streaming and the Lit browser client",
+	"private": true,
+	"type": "module",
+	"scripts": {
+		"build": "vite build",
+		"check": "biome check --write --error-on-warnings . && tsc --noEmit && vitest run",
+		"test": "vitest run",
+		"start": "tsx src/server/index.ts",
+		"dev:server": "tsx watch src/server/index.ts",
+		"dev:client": "vite --host 127.0.0.1 --port 8605",
+		"seed": "tsx src/server/bin/seed.ts"
+	},
+	"dependencies": {
+		"@earendil-works/pi-web-ui": "^0.74.0",
+		"@wiki-platform/contracts": "0.1.0",
+		"@wiki-platform/db": "0.1.0",
+		"@wiki-platform/pack-mcu-dsp": "0.1.0",
+		"@wiki-platform/pages": "0.1.0",
+		"@wiki-platform/vfs": "0.1.0",
+		"@wiki-platform/worker": "0.1.0",
+		"dompurify": "^3.4.12",
+		"lit": "^3.3.1",
+		"vite": "^7.2.4",
+		"vitest": "^4.0.15"
+	},
+	"devDependencies": {
+		"jsdom": "^27.0.1",
+		"tsx": "^4.20.3",
+		"typescript": "^5.9.2"
+	},
+	"engines": {
+		"node": ">=22.5.0"
+	}
+}

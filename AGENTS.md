@@ -20,6 +20,13 @@
 - Never hardcode key checks with, eg. `matchesKey(keyData, "ctrl+x")`. All keybindings must be configurable. Add default to matching object (`DEFAULT_EDITOR_KEYBINDINGS` or `DEFAULT_APP_KEYBINDINGS`)
 - NEVER modify `packages/ai/src/models.generated.ts` directly. Update `packages/ai/scripts/generate-models.ts` instead.
 
+## Pi Agent Web Boundaries
+
+- Treat `packages/coding-agent`, `packages/web-ui`, and `packages/ai` as mature upstream foundations for Pi Agent Web work. Read them to understand interaction contracts, event flow, tool rendering, model behavior, and artifact semantics, but do not modify them for Pi Agent Web product needs unless the user explicitly approves that scope.
+- Implement Pi Agent Web product extensions in `apps/pi-agent-web`: adapters, app-local tool renderers, workbench panels, package/skill/plugin bridges, session control-plane state, and server/sessiond integration.
+- Preserve the existing Pi interaction loop. Do not rewrite or bypass `packages/web-ui` chat/message/tool/artifact UX, and do not alter `packages/coding-agent` tool/runtime behavior to fix Web shell presentation issues.
+- When Web behavior should match Pi, first inspect the Pi source implementation, then mirror the behavior through an `apps/pi-agent-web` adapter, renderer, panel, or bridge.
+
 ## Commands
 
 - After code changes (not documentation changes): `npm run check` (get full output, no tail). Fix all errors, warnings, and infos before committing.

@@ -1,0 +1,272 @@
+{
+	"packId": "novosense-mcu-dsp",
+	"packVersion": "0.1.0",
+	"platformContractVersion": "1.0.0",
+	"label": "NOVOSENSE MCU / DSP",
+	"description": "Repository investigation guidance and Wiki templates for NOVOSENSE NS800RT MCU and DSP documentation and SDKs.",
+	"sourceTypes": [
+		{
+			"id": "datasheet",
+			"label": "Datasheet",
+			"authoritativeFor": [
+				"electrical",
+				"package",
+				"absolute_maximum",
+				"model_specification"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "reference_manual",
+			"label": "Reference Manual",
+			"authoritativeFor": [
+				"register",
+				"peripheral_behavior",
+				"hardware_procedure"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "application_note",
+			"label": "Application Note",
+			"authoritativeFor": [
+				"recommended_procedure"
+			],
+			"versionedBySdk": false,
+			"paginated": false
+		},
+		{
+			"id": "sdk",
+			"label": "SDK",
+			"authoritativeFor": [
+				"api",
+				"macro",
+				"driver_behavior",
+				"example"
+			],
+			"versionedBySdk": true,
+			"paginated": false
+		}
+	],
+	"targetAttributes": [
+		{
+			"key": "family",
+			"label": "Family",
+			"required": true,
+			"isolating": true
+		},
+		{
+			"key": "model",
+			"label": "Model",
+			"required": false,
+			"isolating": true
+		},
+		{
+			"key": "sdkVersion",
+			"label": "SDK version",
+			"required": false,
+			"isolating": true
+		}
+	],
+	"claimClasses": [
+		"electrical",
+		"package",
+		"absolute_maximum",
+		"model_specification",
+		"register",
+		"peripheral_behavior",
+		"hardware_procedure",
+		"recommended_procedure",
+		"api",
+		"macro",
+		"driver_behavior",
+		"example"
+	],
+	"registeredTools": [
+		"bash",
+		"read",
+		"write",
+		"edit"
+	],
+	"wikiPageTemplates": [
+		{
+			"id": "overview",
+			"label": "Overview page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources"
+			]
+		},
+		{
+			"id": "index",
+			"label": "Index page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Pages",
+				"Sources"
+			]
+		},
+		{
+			"id": "log",
+			"label": "Publication log",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Entries",
+				"Sources"
+			]
+		},
+		{
+			"id": "glossary",
+			"label": "Glossary page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Terms",
+				"Sources"
+			]
+		},
+		{
+			"id": "family",
+			"label": "Family page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt",
+				"target"
+			],
+			"requiredSections": [
+				"Overview",
+				"Models",
+				"Sources",
+				"Open questions"
+			]
+		},
+		{
+			"id": "model",
+			"label": "Model page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt",
+				"target"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources",
+				"Open questions"
+			]
+		},
+		{
+			"id": "peripheral",
+			"label": "Peripheral page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Registers",
+				"Sources"
+			]
+		},
+		{
+			"id": "concept",
+			"label": "Concept page",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Sources"
+			]
+		},
+		{
+			"id": "open-questions",
+			"label": "Open questions register",
+			"requiredFrontmatter": [
+				"pageId",
+				"title",
+				"template",
+				"corpusRevision",
+				"sources",
+				"updatedAt"
+			],
+			"requiredSections": [
+				"Overview",
+				"Questions",
+				"Sources"
+			]
+		}
+	],
+	"reviewScopes": [
+		{
+			"id": "family-ns800rt",
+			"label": "NS800RT family",
+			"description": "Anything specific to the NS800RT device family"
+		},
+		{
+			"id": "peripheral-adc",
+			"label": "ADC",
+			"description": "ADC peripheral behavior and registers"
+		},
+		{
+			"id": "sdk",
+			"label": "SDK",
+			"description": "Driver APIs, macros and example code"
+		},
+		{
+			"id": "electrical",
+			"label": "Electrical characteristics",
+			"description": "Electrical limits, packaging and absolute maximum ratings"
+		}
+	],
+	"upgradableFrom": []
+}

@@ -1,0 +1,33 @@
+{
+	"name": "@wiki-platform/vfs",
+	"version": "0.1.0",
+	"description": "Sandboxed virtual repository workspace for Wiki knowledge sessions",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist"
+	],
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"test": "vitest --run"
+	},
+	"dependencies": {
+		"just-bash": "2.14.0"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.2",
+		"vitest": "^4.0.15"
+	},
+	"engines": {
+		"node": ">=22.5.0"
+	}
+}

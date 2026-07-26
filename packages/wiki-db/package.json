@@ -1,0 +1,35 @@
+{
+	"name": "@wiki-platform/db",
+	"version": "0.1.0",
+	"description": "Postgres-compatible persistence layer for the LLM Wiki Platform, running on SQLite until Phase 2",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		}
+	},
+	"files": [
+		"dist",
+		"migrations"
+	],
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
+		"test": "vitest --run"
+	},
+	"dependencies": {
+		"@wiki-platform/contracts": "0.1.0"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.2",
+		"vitest": "^4.0.15"
+	},
+	"engines": {
+		"node": ">=22.5.0"
+	}
+}

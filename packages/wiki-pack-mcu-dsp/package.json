@@ -1,0 +1,54 @@
+{
+	"name": "@wiki-platform/pack-mcu-dsp",
+	"version": "0.1.0",
+	"description": "NOVOSENSE MCU / DSP Domain Pack — a Pi Package supplying repository tools, investigation guidance and Wiki templates",
+	"private": true,
+	"type": "module",
+	"main": "./dist/index.js",
+	"types": "./dist/index.d.ts",
+	"keywords": [
+		"pi-package"
+	],
+	"pi": {
+		"extensions": [
+			"./extensions"
+		],
+		"skills": [
+			"./skills"
+		]
+	},
+	"exports": {
+		".": {
+			"types": "./dist/index.d.ts",
+			"import": "./dist/index.js"
+		},
+		"./manifest": "./pack.manifest.json"
+	},
+	"files": [
+		"dist",
+		"extensions",
+		"skills",
+		"wiki-seed",
+		"pack.manifest.json"
+	],
+	"scripts": {
+		"clean": "shx rm -rf dist",
+		"build": "tsgo -p tsconfig.build.json",
+		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
+		"test": "vitest --run"
+	},
+	"dependencies": {
+		"@earendil-works/pi-coding-agent": "^0.74.0",
+		"@wiki-platform/contracts": "0.1.0",
+		"@wiki-platform/pages": "0.1.0",
+		"@wiki-platform/vfs": "0.1.0",
+		"typebox": "^1.1.24"
+	},
+	"devDependencies": {
+		"typescript": "^5.9.2",
+		"vitest": "^4.0.15"
+	},
+	"engines": {
+		"node": ">=22.5.0"
+	}
+}

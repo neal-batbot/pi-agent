@@ -25,6 +25,7 @@ Local-first agent trace collector that imports Codex local data and wraps third-
 - `TRACE_COLLECTOR_SUPABASE_DATABASE_URL`
   - Supabase/Postgres connection string for `trace-collector supabase *`.
   - Kept separate from `TRACE_COLLECTOR_DATABASE_URL` so local collector commands cannot accidentally write to the training database.
+  - Supabase pooler example: `postgresql://postgres.kpnfckumhfutdptztylr:[YOUR-PASSWORD]@aws-1-ap-south-1.pooler.supabase.com:6543/postgres`
 
 ## Supabase / Training Schema
 
@@ -34,6 +35,9 @@ Local-first agent trace collector that imports Codex local data and wraps third-
   - Reusable Supabase/Postgres schema for complete agent session storage and downstream training datasets.
   - Mirrored in `craft-agents-oss/packages/agent-trace-schema`.
   - See `docs/supabase-agent-trace-schema.md` for the storage model and size/security guidance.
+- `src/supabase-orm.ts` and `src/supabase-schema.ts`
+  - Drizzle ORM connection and typed table definitions for the shared Supabase schema.
+  - Uses `postgres(..., { prepare: false })` for Supabase transaction pooler compatibility.
 
 Supabase commands:
 

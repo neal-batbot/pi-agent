@@ -1,0 +1,19 @@
+{
+  "product": "pi_agent",
+  "profile": "pi-agent",
+  "strategy": "sdk-wrapper",
+  "changedFiles": [
+    ".barbot/adoption-manifest.json",
+    ".pi/extensions/barbot-harvey.ts"
+  ],
+  "commands": [
+    "npm run build --workspace packages/agent",
+    "npm run build --workspace packages/coding-agent",
+    "npm run build --workspace packages/web-ui",
+    "barbot-adopt verify --repo . --profile pi-agent --product pi_agent --json"
+  ],
+  "manualSteps": [
+    "Live provider verification still requires BARBOT_API_KEY or BARBOT_OPENAI_API_KEY in the caller environment."
+  ],
+  "createdAt": "1970-01-01T00:00:00.000Z"
+}

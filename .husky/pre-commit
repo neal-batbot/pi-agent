@@ -3,6 +3,14 @@
 # Get list of staged files before running check
 STAGED_FILES=$(git diff --cached --name-only)
 
+# Git injects GIT_DIR/GIT_INDEX_FILE into hook environments. Child processes
+# that run their own git commands (the pi-agent-web e2e smoke boots the real
+# server, which shells out to `git -C <workspace> ...`) inherit them and end up
+# operating on THIS repository instead of their target — which has corrupted
+# .git/config (core.bare flipped to true) on every hook run. Drop them; every
+# git call below resolves correctly from the working directory.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+
 # Run the check script (formatting, linting, and type checking)
 echo "Running formatting, linting, and type checking..."
 npm run check

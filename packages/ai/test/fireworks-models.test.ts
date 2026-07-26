@@ -37,8 +37,8 @@ describe("Fireworks models", () => {
 		});
 	});
 
-	it("registers the Fire Pass turbo router model", () => {
-		const model = getModel("fireworks", "accounts/fireworks/routers/kimi-k2p5-turbo");
+	it("registers the Fireworks Kimi K2.7 Code model", () => {
+		const model = getModel("fireworks", "accounts/fireworks/models/kimi-k2p7-code");
 
 		expect(model).toBeDefined();
 		expect(model.api).toBe("anthropic-messages");

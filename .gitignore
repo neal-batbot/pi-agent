@@ -9,6 +9,11 @@ packages/*/dist-chrome/
 packages/*/dist-firefox/
 *.cpuprofile
 
+# Python bytecode (wiki-retrieval-service)
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
 # Environment
 .env
 
@@ -39,3 +44,11 @@ plans/
 .pi/hf-sessions/
 .pi/hf-sessions-backup/
 collect.sh
+
+# wiki-web client build output
+apps/wiki-web/dist/
+
+# wiki-platform local runtime state and secrets
+.env.local
+.wiki-data/
+.playwright-mcp/
