@@ -18,13 +18,12 @@ status: seed
 
 ## Questions
 
-### 术语表未进入检索索引
+### 术语表仍是结构化语料
 
-`model_corpus/glossary.jsonl`（838 条记录）参与了语料修订版本的哈希计算，但语料构建器
-没有把它写进 `mcu_index.sqlite`，因此 `search_evidence` 触达不到术语定义。
+`model_corpus/glossary.jsonl`（838 条记录）参与语料修订版本的哈希计算，也可以由 Agent
+直接读取和搜索。它目前仍是 JSONL，而不是面向读者组织的 Wiki 页面。
 
-当前的权宜办法是由本 Wiki 的 [glossary](glossary) 页承载这些定义。真正的修复是给语料
-构建器加一张 `glossary` 表——那是数据仓库的独立变更，需要单独决策。
+本 Wiki 的 [glossary](glossary) 页承载常用定义；其余术语会在真实问题触发时按需整理。
 
 ### 跨系列兼容性没有记录
 

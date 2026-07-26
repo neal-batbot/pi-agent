@@ -1,5 +1,3 @@
-import type { EvidenceCitation } from "./evidence.js";
-import type { TargetResolution } from "./target-context.js";
 import type { ToolError } from "./tools.js";
 
 /**
@@ -14,7 +12,6 @@ import type { ToolError } from "./tools.js";
 export type WikiRunEvent =
 	| { type: "run_start"; runId: string; seq: number; sessionId: string; at: string }
 	| { type: "queue_update"; runId: string; seq: number; position: number; at: string }
-	| { type: "target_resolution"; runId: string; seq: number; resolution: TargetResolution; at: string }
 	| { type: "text_delta"; runId: string; seq: number; delta: string; at: string }
 	| { type: "message_end"; runId: string; seq: number; messageId: string; at: string }
 	| {
@@ -37,8 +34,6 @@ export type WikiRunEvent =
 			truncated: boolean;
 			at: string;
 	  }
-	| { type: "citation"; runId: string; seq: number; citation: EvidenceCitation; at: string }
-	| { type: "unresolved"; runId: string; seq: number; reason: string; missingEvidence: readonly string[]; at: string }
 	| { type: "run_error"; runId: string; seq: number; error: ToolError; at: string }
 	| { type: "run_end"; runId: string; seq: number; outcome: RunOutcome; usage: RunUsage; at: string };
 
@@ -47,18 +42,15 @@ export type WikiRunEventType = WikiRunEvent["type"];
 export const WIKI_RUN_EVENT_TYPES: readonly WikiRunEventType[] = [
 	"run_start",
 	"queue_update",
-	"target_resolution",
 	"text_delta",
 	"message_end",
 	"tool_start",
 	"tool_end",
-	"citation",
-	"unresolved",
 	"run_error",
 	"run_end",
 ];
 
-export type RunOutcome = "completed" | "unresolved" | "aborted" | "error" | "budget_exceeded";
+export type RunOutcome = "completed" | "aborted" | "error" | "budget_exceeded";
 
 export interface RunUsage {
 	readonly inputTokens: number;

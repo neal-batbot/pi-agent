@@ -3,12 +3,12 @@ import path from "node:path";
 /**
  * How the platform authenticates incoming requests.
  *
- * "token" — Phase 1: one shared token, one hard-coded user.
- * "barbot" — Phase 2: offline HS256 JWT issued by the Barbot platform;
+ * "anonymous" — local single-user mode with no browser credential.
+ * "barbot" — offline HS256 JWT issued by the Barbot platform;
  *             `userId` comes from the JWT's `sub` claim, no round-trip required.
  */
 export type AuthConfig =
-	| { readonly mode: "token"; readonly expectedToken: string; readonly userId: string }
+	| { readonly mode: "anonymous"; readonly userId: string }
 	| { readonly mode: "barbot"; readonly jwtSecret: string };
 
 export interface PlatformConfig {
@@ -20,14 +20,6 @@ export interface PlatformConfig {
 	readonly wikiRepositoryPath: string;
 	/** Root of the immutable Raw Sources workspace. */
 	readonly corpusRoot: string;
-	readonly retrieval: {
-		readonly host: string;
-		readonly port: number;
-		readonly token: string;
-		/** When false the supervisor assumes the service is already running. */
-		readonly spawn: boolean;
-		readonly pythonBin: string;
-	};
 	readonly auth: AuthConfig;
 	readonly knowledgeSpaceId: string;
 }
@@ -50,13 +42,12 @@ function required(env: NodeJS.ProcessEnv, key: string, hint: string): string {
 /**
  * Configuration is read once at boot and fails loudly.
  *
- * Nothing here has a silent default that could produce a running-but-wrong
- * platform: no corpus root means no evidence, and no retrieval token means an
- * unauthenticated retrieval service. Both are better as a refusal to start.
+ * Nothing here has a silent corpus default that could produce a
+ * running-but-wrong platform.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig {
 	const dataDir = path.resolve(env.WIKI_DATA_DIR ?? path.join(process.cwd(), ".wiki-data"));
-	const authMode = env.WIKI_AUTH_MODE === "barbot" ? "barbot" : "token";
+	const authMode = env.WIKI_AUTH_MODE === "barbot" ? "barbot" : "anonymous";
 	const auth: AuthConfig =
 		authMode === "barbot"
 			? {
@@ -64,8 +55,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig
 					jwtSecret: required(env, "WIKI_JWT_SECRET", "Shared HS256 secret with the Barbot platform."),
 				}
 			: {
-					mode: "token",
-					expectedToken: required(env, "WIKI_ACCESS_TOKEN", "Phase 1 single-user login token."),
+					mode: "anonymous",
 					userId: env.WIKI_USER_ID ?? "0199a000-0000-7000-8000-000000000002",
 				};
 	return {
@@ -75,18 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): PlatformConfig
 		databaseFile: env.WIKI_DATABASE_FILE ?? path.join(dataDir, "platform.sqlite"),
 		wikiRepositoryPath: env.WIKI_REPO_PATH ?? path.join(dataDir, "wiki"),
 		corpusRoot: required(env, "MCU_CORPUS_ROOT", "Point it at the Raw Sources workspace."),
-		retrieval: {
-			host: env.WIKI_RETRIEVAL_HOST ?? "127.0.0.1",
-			port: Number.parseInt(env.WIKI_RETRIEVAL_PORT ?? "8611", 10),
-			token: required(env, "WIKI_RETRIEVAL_TOKEN", "Generate one with `openssl rand -hex 16`."),
-			spawn: env.WIKI_RETRIEVAL_SPAWN !== "false",
-			pythonBin: env.WIKI_PYTHON_BIN ?? "python3",
-		},
 		auth,
 		knowledgeSpaceId: env.WIKI_SPACE_ID ?? "0199a000-0000-7000-8000-000000000001",
 	};
-}
-
-export function retrievalBaseUrl(config: PlatformConfig): string {
-	return `http://${config.retrieval.host}:${config.retrieval.port}`;
 }

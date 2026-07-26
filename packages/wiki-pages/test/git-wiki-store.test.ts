@@ -130,3 +130,16 @@ describe("GitWikiStore.writePage", () => {
 		expect(await store.listPageIds()).toContain("concept/adc");
 	});
 });
+
+describe("GitWikiStore.deletePage", () => {
+	it("removes and commits an existing page", async () => {
+		await store.writePage("concept/adc", frontmatter(), "## Overview\n\nBody.", "wiki: concept/adc");
+		const before = await store.currentRevision();
+
+		const after = await store.deletePage("concept/adc", "wiki: remove concept/adc");
+
+		expect(after.commit).not.toBe(before.commit);
+		expect(await store.listPageIds()).not.toContain("concept/adc");
+		await expect(store.readPage("concept/adc")).rejects.toThrow();
+	});
+});

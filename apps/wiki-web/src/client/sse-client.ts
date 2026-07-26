@@ -55,13 +55,10 @@ export class RunStream {
 		for (const type of [
 			"run_start",
 			"queue_update",
-			"target_resolution",
 			"text_delta",
 			"message_end",
 			"tool_start",
 			"tool_end",
-			"citation",
-			"unresolved",
 			"run_error",
 			"run_end",
 		]) {

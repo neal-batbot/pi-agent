@@ -8,8 +8,8 @@ export default defineConfig({
 	resolve: {
 		alias: {
 			"@wiki-platform/contracts": fileURLToPath(new URL("../wiki-contracts/src/index.ts", import.meta.url)),
-			"@wiki-platform/retrieval-client": fileURLToPath(new URL("../wiki-retrieval-client/src/index.ts", import.meta.url)),
 			"@wiki-platform/pages": fileURLToPath(new URL("../wiki-pages/src/index.ts", import.meta.url)),
+			"@wiki-platform/vfs": fileURLToPath(new URL("../wiki-vfs/src/index.ts", import.meta.url)),
 		},
 	},
 	test: {

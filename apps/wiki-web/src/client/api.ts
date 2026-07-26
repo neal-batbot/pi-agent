@@ -1,11 +1,6 @@
-import type { EvidenceCitation, TargetContext } from "@wiki-platform/contracts";
-
-const TOKEN_KEY = "wiki-platform-token";
-
 export interface SessionSummary {
 	readonly id: string;
 	readonly title: string;
-	readonly targetContext?: TargetContext;
 	readonly corpusRevision: string;
 	readonly createdAt: string;
 	readonly updatedAt: string;
@@ -54,36 +49,14 @@ export class ApiError extends Error {
 /**
  * The browser's only channel to the platform.
  *
- * The access token lives in `localStorage` and is attached per request. It is
- * emphatically *not* a model provider key — the browser never sees one, because
- * the Model Gateway holds the only copy server-side. That is the difference
- * between this client and the Pi web UI it borrows its rendering from.
+ * The browser never sees a model provider key: the Model Gateway holds the only
+ * copy server-side.
  */
 export class PlatformApi {
-	private token: string;
+	constructor(private readonly baseUrl = "") {}
 
-	constructor(private readonly baseUrl = "") {
-		this.token = localStorage.getItem(TOKEN_KEY) ?? "";
-	}
-
-	get hasToken(): boolean {
-		return this.token.length > 0;
-	}
-
-	setToken(token: string): void {
-		this.token = token.trim();
-		localStorage.setItem(TOKEN_KEY, this.token);
-	}
-
-	clearToken(): void {
-		this.token = "";
-		localStorage.removeItem(TOKEN_KEY);
-	}
-
-	/** Token as a query parameter, for `EventSource`, which cannot set headers. */
 	eventsUrl(runId: string, lastEventId?: number): string {
 		const url = new URL(`${this.baseUrl}/api/runs/${runId}/events`, window.location.origin);
-		url.searchParams.set("token", this.token);
 		if (lastEventId !== undefined && lastEventId >= 0) {
 			url.searchParams.set("lastEventId", String(lastEventId));
 		}
@@ -118,26 +91,12 @@ export class PlatformApi {
 		return this.request("POST", `/api/runs/${runId}/abort`, {});
 	}
 
-	runCitations(runId: string): Promise<{ citations: EvidenceCitation[] }> {
-		return this.request("GET", `/api/runs/${runId}/citations`);
-	}
-
 	sendFeedback(
 		runId: string,
 		rating: "helpful" | "not_helpful" | "problem_report",
 		comment = "",
 	): Promise<{ recorded: boolean }> {
 		return this.request("POST", `/api/runs/${runId}/feedback`, { rating, comment });
-	}
-
-	citationExcerpt(
-		citationId: string,
-		context = 20,
-	): Promise<{
-		citation: EvidenceCitation;
-		excerpt: { text: string; start_line: number; end_line: number; matchesStoredHash: boolean };
-	}> {
-		return this.request("GET", `/api/citations/${citationId}/excerpt?context=${context}`);
 	}
 
 	wikiIndex(): Promise<{ revision: { commit: string }; pageIds: string[] }> {
@@ -155,10 +114,7 @@ export class PlatformApi {
 	private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
 		const response = await fetch(`${this.baseUrl}${path}`, {
 			method,
-			headers: {
-				"x-wiki-token": this.token,
-				...(body === undefined ? {} : { "content-type": "application/json" }),
-			},
+			headers: body === undefined ? undefined : { "content-type": "application/json" },
 			body: body === undefined ? undefined : JSON.stringify(body),
 		});
 

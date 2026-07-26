@@ -3,7 +3,7 @@
 	"packVersion": "0.1.0",
 	"platformContractVersion": "1.0.0",
 	"label": "NOVOSENSE MCU / DSP",
-	"description": "Evidence rules, retrieval and Wiki templates for NOVOSENSE NS800RT MCU and DSP documentation and SDKs.",
+	"description": "Repository investigation guidance and Wiki templates for NOVOSENSE NS800RT MCU and DSP documentation and SDKs.",
 	"sourceTypes": [
 		{
 			"id": "datasheet",
@@ -85,14 +85,10 @@
 		"example"
 	],
 	"registeredTools": [
-		"resolve_target",
-		"search_wiki",
-		"read_wiki_page",
-		"write_wiki_page",
-		"search_evidence",
-		"read_evidence_range",
-		"get_dependency_context",
-		"report_unresolved"
+		"bash",
+		"read",
+		"write",
+		"edit"
 	],
 	"wikiPageTemplates": [
 		{
@@ -272,9 +268,5 @@
 			"description": "Electrical limits, packaging and absolute maximum ratings"
 		}
 	],
-	"upgradableFrom": [],
-	"retrieval": {
-		"projectionId": "novosense-mcu-corpus",
-		"minimumCorpusSchemaVersion": 1
-	}
+	"upgradableFrom": []
 }

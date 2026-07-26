@@ -1,10 +1,9 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { ACCESS_TOKEN_HEADER, authenticate, verifyBarbotToken } from "../src/server/auth.js";
+import { authenticate, verifyBarbotToken } from "../src/server/auth.js";
 import { HttpError, readJson, requireString, sendError, sendJson } from "../src/server/http.js";
 import { createContext } from "./fixtures.js";
 
-const TOKEN = "s3cret-token";
 const USER = "user-1";
 
 describe("request parsing", () => {
@@ -89,43 +88,10 @@ describe("error responses", () => {
 });
 
 describe("authentication", () => {
-	it("accepts the token header and records the user", () => {
-		const { context } = createContext({ path: "/api/health", headers: { [ACCESS_TOKEN_HEADER]: TOKEN } });
-		authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER });
-		expect(context.userId).toBe(USER);
-	});
-
-	it("accepts a bearer token", () => {
-		const { context } = createContext({ path: "/api/health", headers: { authorization: `Bearer ${TOKEN}` } });
-		authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER });
-		expect(context.userId).toBe(USER);
-	});
-
-	it("accepts a query token, because EventSource cannot set headers", () => {
-		const { context } = createContext({ path: `/api/runs/r/events?token=${TOKEN}` });
-		authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER });
-		expect(context.userId).toBe(USER);
-	});
-
-	it("rejects a missing token", () => {
+	it("assigns the configured local user without a browser credential", () => {
 		const { context } = createContext({ path: "/api/health" });
-		expect(() => authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER })).toThrow(HttpError);
-	});
-
-	it("rejects a wrong token of the same length", () => {
-		const { context } = createContext({ path: "/api/health", headers: { [ACCESS_TOKEN_HEADER]: "s3cret-tokeN" } });
-		expect(() => authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER })).toThrow(HttpError);
-	});
-
-	it("rejects a token that is a prefix of the real one", () => {
-		const { context } = createContext({ path: "/api/health", headers: { [ACCESS_TOKEN_HEADER]: TOKEN.slice(0, 4) } });
-		expect(() => authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER })).toThrow(HttpError);
-	});
-
-	it("leaves userId unset when authentication fails", () => {
-		const { context } = createContext({ path: "/api/health", headers: { [ACCESS_TOKEN_HEADER]: "wrong" } });
-		expect(() => authenticate(context, { mode: "token", expectedToken: TOKEN, userId: USER })).toThrow();
-		expect(context.userId).toBeUndefined();
+		authenticate(context, { mode: "anonymous", userId: USER });
+		expect(context.userId).toBe(USER);
 	});
 });
 

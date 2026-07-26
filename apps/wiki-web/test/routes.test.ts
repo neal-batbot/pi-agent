@@ -4,7 +4,6 @@ import path from "node:path";
 import type { SqliteDriver } from "@wiki-platform/db";
 import { seedWikiRepository } from "@wiki-platform/pack-mcu-dsp";
 import { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
-import type { RetrievalClient } from "@wiki-platform/retrieval-client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type AgentRunner, QueueFullError, SessionBusyError } from "../src/server/agent-host.js";
 import { HttpError } from "../src/server/http.js";
@@ -72,7 +71,6 @@ beforeEach(async () => {
 		bus: new RunEventBus(),
 		wikiStore,
 		wikiIndex,
-		retrieval: {} as RetrievalClient,
 		corpusRevision: CORPUS_REVISION,
 		knowledgeSpaceId: SPACE_ID,
 	};
@@ -258,13 +256,6 @@ describe("runs", () => {
 		await expect(
 			dispatch({ path: `/api/runs/${runId}/feedback`, method: "POST", body: { rating: "amazing" } }),
 		).rejects.toBeInstanceOf(HttpError);
-	});
-
-	it("lists the citations gathered by a run", async () => {
-		const session = await seedSession(store);
-		const runId = await runFor(session.id);
-		const response = await dispatch({ path: `/api/runs/${runId}/citations` });
-		expect(response.json()).toEqual({ citations: [] });
 	});
 });
 

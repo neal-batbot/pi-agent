@@ -302,84 +302,23 @@ export const chatStyles = css`
 		color: var(--danger);
 	}
 
+	/* Reaching a limit is normal operation, so this reads as a footnote to the
+	   answer above it rather than competing with it. No border, no colour. */
+	.notice {
+		padding: 2px 0;
+		font-size: 12px;
+		color: var(--text-faint);
+	}
+
+	.notice p {
+		margin: 0;
+	}
+
 	.feedback {
 		display: flex;
 		gap: 6px;
 		align-items: center;
 		color: var(--text-faint);
-		font-size: 12px;
-	}
-`;
-
-export const evidenceStyles = css`
-	wiki-evidence-panel {
-		display: block;
-		border-left: 1px solid var(--border);
-		background: var(--bg-inset);
-		width: 380px;
-		overflow-y: auto;
-	}
-
-	wiki-evidence-panel[collapsed] {
-		width: 44px;
-		overflow: hidden;
-	}
-
-	wiki-evidence-panel header {
-		position: sticky;
-		top: 0;
-		background: var(--bg-inset);
-		display: flex;
-		align-items: center;
-		justify-content: space-between;
-		gap: 8px;
-		padding: 10px 12px;
-		border-bottom: 1px solid var(--border);
-	}
-
-	wiki-evidence-panel h3 {
-		margin: 0;
-		font-size: 13px;
-		font-weight: 600;
-	}
-
-	.citation {
-		border-bottom: 1px solid var(--border);
-		padding: 10px 12px;
-	}
-
-	.citation .source-type {
-		display: inline-block;
-		font-size: 11px;
-		font-family: var(--mono);
-		border: 1px solid var(--border-strong);
-		border-radius: 999px;
-		padding: 1px 8px;
-		color: var(--text-dim);
-	}
-
-	.citation .path {
-		font-family: var(--mono);
-		font-size: 11.5px;
-		color: var(--text-dim);
-		word-break: break-all;
-		margin: 6px 0;
-	}
-
-	.citation pre {
-		margin: 6px 0 0;
-		padding: 8px 10px;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 6px;
-		white-space: pre-wrap;
-		word-break: break-word;
-		max-height: 260px;
-		overflow: auto;
-	}
-
-	.citation .stale {
-		color: var(--danger);
 		font-size: 12px;
 	}
 `;

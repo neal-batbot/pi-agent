@@ -9,7 +9,7 @@ export default defineConfig({
 			"@wiki-platform/contracts": wikiPackage("wiki-contracts"),
 			"@wiki-platform/db": wikiPackage("wiki-db"),
 			"@wiki-platform/pages": wikiPackage("wiki-pages"),
-			"@wiki-platform/retrieval-client": wikiPackage("wiki-retrieval-client"),
+			"@wiki-platform/vfs": wikiPackage("wiki-vfs"),
 			"@wiki-platform/worker": wikiPackage("wiki-worker"),
 			"@wiki-platform/pack-mcu-dsp": wikiPackage("wiki-pack-mcu-dsp"),
 		},

@@ -1,14 +1,8 @@
-import {
-	DEFAULT_OUTPUT_BUDGET_BYTES,
-	DEFAULT_TOOL_CALL_BUDGET,
-	DEFAULT_TURN_DEADLINE_MS,
-} from "@wiki-platform/contracts";
-
-export { DEFAULT_OUTPUT_BUDGET_BYTES, DEFAULT_TOOL_CALL_BUDGET, DEFAULT_TURN_DEADLINE_MS };
+export const DEFAULT_TURN_DEADLINE_MS = 120_000;
+export const DEFAULT_OUTPUT_BUDGET_BYTES = 256 * 1024;
 
 export interface TurnBudgetOptions {
 	readonly deadlineMs?: number;
-	readonly toolCallBudget?: number;
 	readonly outputBudgetBytes?: number;
 	/** Injected so tests do not depend on the clock. */
 	readonly now?: () => number;
@@ -16,23 +10,20 @@ export interface TurnBudgetOptions {
 
 export interface BudgetSnapshot {
 	readonly toolCallsUsed: number;
-	readonly toolCallBudget: number;
 	readonly remainingMs: number;
 	readonly outputBytesUsed: number;
 	readonly outputBudgetBytes: number;
 }
 
 /**
- * The three limits that keep one turn from consuming the host.
+ * The limits and metrics that describe one turn.
  *
- * They are enforced together because they fail together: a turn that loops on a
- * cheap tool exhausts calls, a turn waiting on a slow provider exhausts time, and
- * a turn that finds a huge file exhausts context. Each has a distinct error code
- * so the model can tell "stop searching and answer" from "you have run out of
- * time" — advice it can only act on if it knows which happened.
+ * Wall-clock and aggregate output remain bounded. Tool calls are counted for
+ * observability, but are deliberately not capped: the VFS and execution limits
+ * contain each operation, while the workflow skill decides when investigation is
+ * complete.
  */
 export class TurnBudget {
-	readonly toolCallBudget: number;
 	readonly outputBudgetBytes: number;
 	private readonly deadlineMs: number;
 	private readonly clock: () => number;
@@ -41,7 +32,6 @@ export class TurnBudget {
 	private outputBytes = 0;
 
 	constructor(options: TurnBudgetOptions = {}) {
-		this.toolCallBudget = options.toolCallBudget ?? DEFAULT_TOOL_CALL_BUDGET;
 		this.outputBudgetBytes = options.outputBudgetBytes ?? DEFAULT_OUTPUT_BUDGET_BYTES;
 		this.deadlineMs = options.deadlineMs ?? DEFAULT_TURN_DEADLINE_MS;
 		this.clock = options.now ?? Date.now;
@@ -92,7 +82,6 @@ export class TurnBudget {
 	snapshot(): BudgetSnapshot {
 		return {
 			toolCallsUsed: this.toolCalls,
-			toolCallBudget: this.toolCallBudget,
 			remainingMs: this.remainingMs(),
 			outputBytesUsed: this.outputBytes,
 			outputBudgetBytes: this.outputBudgetBytes,

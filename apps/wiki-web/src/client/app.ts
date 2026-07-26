@@ -5,7 +5,7 @@ import "./components/chat-view.js";
 import "./components/wiki-browser.js";
 import { appendLocalUserMessage, type ChatState, initialChatState, reduceRunEvent } from "./run-state.js";
 import { RunStream } from "./sse-client.js";
-import { chatStyles, evidenceStyles, shellStyles, themeStyles, wikiStyles } from "./styles.js";
+import { chatStyles, shellStyles, themeStyles, wikiStyles } from "./styles.js";
 
 type Workspace = "chat" | "wiki";
 
@@ -31,7 +31,6 @@ export class WikiApp extends LitElement {
 	@state() private health?: HealthView;
 	@state() private busy = false;
 	@state() private notice?: string;
-	@state() private needsToken = false;
 
 	protected override createRenderRoot(): HTMLElement | DocumentFragment {
 		return this;
@@ -49,9 +48,6 @@ export class WikiApp extends LitElement {
 	}
 
 	override render(): TemplateResult {
-		if (this.needsToken) {
-			return this.renderTokenPrompt();
-		}
 		return html`
 			<div class="topbar">
 				<span class="brand">NOVOSENSE MCU / DSP 知识库</span>
@@ -102,37 +98,14 @@ export class WikiApp extends LitElement {
 		if (!this.currentSessionId) {
 			return html`<div class="empty">新建一个会话开始提问。</div>`;
 		}
-		const session = this.sessions.find((candidate) => candidate.id === this.currentSessionId);
 		return html`
 			<wiki-chat
 				.chat=${this.chat}
 				.api=${this.api}
 				.busy=${this.busy}
-				.target=${session?.targetContext}
 				.onSend=${(content: string) => this.send(content)}
 				.onAbort=${() => this.abort()}
 			></wiki-chat>
-		`;
-	}
-
-	private renderTokenPrompt(): TemplateResult {
-		return html`
-			<div class="topbar"><span class="brand">NOVOSENSE MCU / DSP 知识库</span></div>
-			<div class="empty">
-				<p>这是一个受邀访问的知识库。请输入你的访问令牌。</p>
-				<form
-					@submit=${(event: Event) => {
-						event.preventDefault();
-						const input = (event.target as HTMLFormElement).elements.namedItem("token") as HTMLInputElement;
-						this.api.setToken(input.value);
-						this.needsToken = false;
-						void this.boot();
-					}}
-				>
-					<input name="token" type="password" aria-label="访问令牌" style="padding:8px;border-radius:8px;border:1px solid var(--border);background:var(--bg-inset);color:var(--text)" />
-					<button type="submit" class="primary">进入</button>
-				</form>
-			</div>
 		`;
 	}
 
@@ -141,10 +114,6 @@ export class WikiApp extends LitElement {
 	}
 
 	private async boot(): Promise<void> {
-		if (!this.api.hasToken) {
-			this.needsToken = true;
-			return;
-		}
 		try {
 			this.health = await this.api.health();
 			await this.refreshSessions();
@@ -152,11 +121,6 @@ export class WikiApp extends LitElement {
 				await this.openSession(this.sessions[0].id);
 			}
 		} catch (error) {
-			if (error instanceof Error && error.message.includes("401")) {
-				this.api.clearToken();
-				this.needsToken = true;
-				return;
-			}
 			this.notice = error instanceof Error ? error.message : String(error);
 		}
 	}
@@ -231,7 +195,7 @@ export class WikiApp extends LitElement {
 			return;
 		}
 		// The server assembled and persisted the final answer; reloading replaces the
-		// streamed fragment with the stored message and picks up the confirmed target.
+		// streamed fragment with the stored message.
 		const loaded = await this.api.getSession(this.currentSessionId);
 		this.chat = { messages: loaded.messages, run: { ...this.chat.run, answer: "" } };
 		await this.refreshSessions();
@@ -253,9 +217,7 @@ function injectStyles(): void {
 	}
 	stylesInjected = true;
 	const element = document.createElement("style");
-	element.textContent = [themeStyles, shellStyles, chatStyles, evidenceStyles, wikiStyles]
-		.map((sheet) => sheet.cssText)
-		.join("\n");
+	element.textContent = [themeStyles, shellStyles, chatStyles, wikiStyles].map((sheet) => sheet.cssText).join("\n");
 	document.head.append(element);
 }
 

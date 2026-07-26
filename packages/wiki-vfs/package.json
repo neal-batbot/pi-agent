@@ -1,7 +1,7 @@
 {
-	"name": "@wiki-platform/retrieval-client",
+	"name": "@wiki-platform/vfs",
 	"version": "0.1.0",
-	"description": "Typed client for the platform Retrieval Service",
+	"description": "Sandboxed virtual repository workspace for Wiki knowledge sessions",
 	"private": true,
 	"type": "module",
 	"main": "./dist/index.js",
@@ -18,17 +18,16 @@
 	"scripts": {
 		"clean": "shx rm -rf dist",
 		"build": "tsgo -p tsconfig.build.json",
-		"dev": "tsgo -p tsconfig.build.json --watch --preserveWatchOutput",
 		"test": "vitest --run"
 	},
 	"dependencies": {
-		"@wiki-platform/contracts": "0.1.0"
+		"just-bash": "2.14.0"
 	},
 	"devDependencies": {
 		"typescript": "^5.9.2",
 		"vitest": "^4.0.15"
 	},
 	"engines": {
-		"node": ">=20.0.0"
+		"node": ">=22.5.0"
 	}
 }

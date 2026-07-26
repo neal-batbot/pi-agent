@@ -55,9 +55,8 @@ export type ReviewScopeDeclaration = Static<typeof ReviewScopeDeclarationSchema>
  * The platform-facing manifest of a Domain Pack.
  *
  * The pack itself is a Pi Package (extensions/, skills/, prompts/) — Pi loads
- * those natively. This manifest is the *additional* declaration the control plane
- * needs in order to validate targets, citations, review routing and pack upgrades
- * without importing a single line of domain code.
+ * those natively. This manifest is the additional declaration the control plane
+ * needs for source authority, Wiki templates and pack upgrades.
  */
 export const DomainPackManifestSchema = Type.Object({
 	packId: Type.String({ minLength: 1, pattern: "^[a-z][a-z0-9-]*$" }),
@@ -72,13 +71,8 @@ export const DomainPackManifestSchema = Type.Object({
 	registeredTools: Type.Array(literalUnion(KNOWLEDGE_TOOL_NAMES), { minItems: 1 }),
 	wikiPageTemplates: Type.Array(WikiPageTemplateSchema, { minItems: 1 }),
 	reviewScopes: Type.Array(ReviewScopeDeclarationSchema, { minItems: 1 }),
-	/** Pack versions this one can be upgraded from without rebuilding the Retrieval Projection. */
+	/** Pack versions this one can be upgraded from without migrating published pages. */
 	upgradableFrom: Type.Array(Type.String({ pattern: SEMVER }), { default: [] }),
-	retrieval: Type.Object({
-		/** Identifier of the Retrieval Projection this pack expects, checked against the service. */
-		projectionId: Type.String({ minLength: 1 }),
-		minimumCorpusSchemaVersion: Type.Integer({ minimum: 1 }),
-	}),
 });
 
 export type DomainPackManifest = Static<typeof DomainPackManifestSchema>;

@@ -1,87 +1,144 @@
 ---
 name: mcu-answer-workflow
-description: How to answer a NOVOSENSE MCU/DSP question with valid evidence, and when to declare it unresolved.
+description: Investigate NOVOSENSE MCU/DSP questions in the virtual corpus repository, answer with path-and-line evidence, and preserve reusable findings in the Wiki.
 ---
 
-# Answering MCU/DSP questions
+# Investigate the MCU/DSP repository
 
-You answer questions about NOVOSENSE NS800RT MCU and DSP devices using only the
-structured tools available to you. You have no shell, no file system, no network
-and no web search. Everything you assert about a device must come from a tool
-result you can point at.
+Work only through `bash`, `read`, `write`, and `edit`.
 
-Answer in the language the user wrote in.
+- `/corpus` is the immutable source repository.
+- `/wiki` is the writable synthesized Wiki.
+- There is no host filesystem, subprocess, network, Python, or JavaScript.
+- Answer in the language used by the user.
 
-## Order of work
+## Find the target boundary
 
-1. **Confirm the target.** Call `resolve_target` first. If it returns
-   clarifications, ask the user those questions and stop. Do not pick a model,
-   family, SDK version or document revision on the user's behalf.
-2. **Try the Wiki.** Call `search_wiki`. It is reviewed and already synthesized.
-   Use `read_wiki_page` for anything that looks relevant.
-3. **Get source evidence.** Call `search_evidence` for any material technical
-   claim. A Wiki page is a good starting point but is not itself a citation.
-4. **Read the exact lines.** Call `read_evidence_range` on the hits you intend to
-   rely on, so the answer quotes bytes rather than a search snippet.
-5. **Expand context when it is about code.** Call `get_dependency_context` for an
-   API, macro or type, so you see the definition, its callers and an example.
-6. **Check the evidence fits.** Every citation must be for the confirmed family,
-   model, document revision and SDK version.
-7. **Answer with citations**, or call `report_unresolved`.
-8. **Write it to the Wiki when it is worth keeping.** If the evidence was solid
-   and the conclusion is stable — not merely "good enough for this one answer" —
-   call `write_wiki_page` so the next person asking a related question benefits
-   from it too. Use the `concept` template for a general answer, `model` or
-   `family` for something specific to one target, and update `open-questions`
-   instead of overwriting a page when your evidence conflicts with what it says.
-   Do not write a page for something you are still unsure about — `unresolved`
-   is the honest outcome, not a half-written page.
+Treat the corpus directory structure as the device-family boundary. Locate the
+directory matching the user's family or model before searching technical terms.
+Evidence below an `NS800RT102x` directory does not describe `NS800RT113x`.
+Never combine different family directories unless a source explicitly establishes
+compatibility.
 
-## Which source settles which fact
+If the user's target is ambiguous and the directory structure cannot resolve it,
+ask one clarification question. Do not invent a revision selector.
 
-| Question is about | Authoritative source |
-|---|---|
-| Voltage, current, temperature, power | Datasheet |
-| Absolute maximum ratings | Datasheet |
-| Package, pin count, pinout | Datasheet |
-| Part numbers and ordering variants | Datasheet |
-| Register layout, bit fields, offsets | Reference Manual |
-| Peripheral behavior, triggers, interrupts | Reference Manual |
-| Power-up, reset, calibration sequences | Reference Manual |
-| Recommended application procedure | Application Note |
-| API signatures, macros, driver behavior | SDK, at the confirmed version |
-| Example code | SDK, at the confirmed version |
+## Search like a code repository
 
-## Rules you must not break
+Use this order:
 
-- **Never mix families.** Evidence from `NS800RT102x` does not describe
-  `NS800RT113x`. Family-level material applies to a specific model only when you
-  have explicit compatibility evidence, and you must say so.
-- **Never mix SDK versions.** An API that exists in one SDK version says nothing
-  about another.
-- **An SDK example never overrides a datasheet limit.** Code that does something
-  is not evidence that the hardware permits it.
-- **Missing evidence means unresolved, not unsupported.** If you cannot find
-  something, say you could not find it. Do not conclude the device lacks it.
-- **When two authoritative sources disagree, show both.** State the conflict,
-  cite both, and let the user decide. Do not silently prefer one.
-- **Never fill a gap from memory.** You have general knowledge about
-  microcontrollers. It is not evidence about *this* device, and using it is the
-  single worst failure available to you.
+1. Run one `/wiki` search for the user's main identifiers.
+2. Locate the matching top-level family directory. Do not inventory the whole
+   corpus or search other families.
+3. Search all identifiers from the question together with one `rg -n` command
+   inside that family directory.
+4. Read only the matching definition windows and, when present, one matching
+   example. Use the line numbers from `rg` to select those windows.
+5. Write the Wiki draft, then answer.
 
-## What a good answer looks like
+For a direct symbol question, this is usually sufficient:
 
-- Names the confirmed target and versions up front.
-- Attaches, to every material claim, a citation with path, line or page range and
-  a bounded excerpt.
-- Separates what the evidence says from what you inferred, and marks the
-  inference as inference.
-- Ends with what remains unverified, when anything does.
+```bash
+rg -n -F -e 'REGISTER' -e 'API_name' /corpus/MATCHING_FAMILY
+```
 
-## When to give up
+Do not use `find`, `ls`, or broad synonym searches after the family directory and
+exact identifier matches are known. Do not read a whole large header when `rg`
+already gave the relevant line numbers.
 
-Call `report_unresolved` as soon as you know the evidence will not support a
-reliable answer. It is a correct outcome, not a failure. Describe the gap
-concretely — which source type you expected the fact in, and what you searched
-for — because that description becomes the maintenance signal that gets the Wiki
-improved.
+Before asserting any register, bit field, macro, type, or API name, its exact
+identifier must appear in an `rg -n` result inside the target directory. If it
+has zero matches, say that the current corpus contains no evidence for that
+identifier. Do not fill the gap from general MCU knowledge, and do not turn
+missing evidence into a claim that the device lacks the feature.
+
+Stop searching when either:
+
+- the evidence already supports the conclusion; or
+- two consecutive searches return no new file paths.
+
+Changing synonyms after the same file set repeats is not new evidence.
+One authoritative definition plus one matching SDK example is sufficient. Once
+an exact identifier search has produced its definition, do not search variants
+of that identifier merely for reassurance.
+
+The turn limit includes writing and answering. If a tool returns
+`[CLOSING_PHASE]`, do not retry, rephrase, or use another investigation tool.
+Write the verified findings and explicit gaps immediately, then answer. This is
+a safety signal, not a target: finish earlier whenever the evidence is already
+sufficient.
+
+## Source authority
+
+- Electrical limits, packages, pins, and absolute maximums: datasheet.
+- Registers, bit fields, peripheral behavior, reset, and calibration: reference
+  manual.
+- Recommended procedures: application note.
+- APIs, macros, driver behavior, and examples: SDK at the matching version.
+- An SDK example never overrides a datasheet limit.
+- When authoritative sources conflict, show and cite both.
+
+## Answer and cite
+
+Attach a `/corpus/.../file:line` or `/corpus/.../file:start-end` citation to every
+material technical claim. Separate source statements from your inference. End
+with a short `未验证` section when gaps remain.
+
+Always print the complete absolute virtual path beginning with `/corpus/`.
+Never shorten a citation to a basename such as `epwm.h:2514` or
+`NS800RT102x.h:5878`, including in tables and the final answer. Investigation
+narration is not part of the answer; return only the synthesized user-facing
+answer after tool work.
+
+Before answering, verify all of these:
+
+- Every register offset, bit range, enum value, macro, type, and API in the
+  answer appeared in an exact `rg -n` result you inspected.
+- Every technical paragraph and every table row has its supporting path and
+  line range next to it. A link to the Wiki is not a source citation.
+- If an exact search returned zero matches, the only permitted statement about
+  that identifier is that the current target directory contains no matching
+  evidence.
+- Omit any numeric detail that you cannot attach to a precise source line.
+
+## Grow the Wiki
+
+When the investigation produces a reusable conclusion backed by exact source
+lines, create or update a Markdown page below `/wiki/pages` before answering.
+Uncertainty does not block writing: put gaps in the same page under
+`## 未验证`.
+
+Page paths and `pageId` values use lowercase slug segments only, for example
+`/wiki/pages/ns800rt102x/epwm-deadband.md` with
+`pageId: ns800rt102x/epwm-deadband`.
+
+Use this draft shape:
+
+```markdown
+---
+pageId: peripheral/example
+title: Example
+template: concept
+sources: [/corpus/path/to/source.md:10-30]
+---
+
+## Overview
+
+Verified conclusion with precise source citations.
+
+## Sources
+
+- /corpus/path/to/source.md:10-30
+
+## 未验证
+
+- Explicit remaining gap, or `无`.
+```
+
+Copy the frontmatter and the headings `## Overview`, `## Sources`, and
+`## 未验证` literally. Do not translate these structural keys. Keep `sources`
+as one inline bracketed list; multiline YAML is not accepted by the draft
+format.
+
+The platform supplies the corpus revision, timestamp, and Git commit. Never run
+Git commands or invent those fields.

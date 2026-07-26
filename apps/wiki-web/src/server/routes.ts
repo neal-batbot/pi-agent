@@ -1,7 +1,5 @@
-import { describeLocator, MAX_EVIDENCE_LINES } from "@wiki-platform/contracts";
 import { PACK_ID, PACK_VERSION } from "@wiki-platform/pack-mcu-dsp";
 import type { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
-import type { RetrievalClient } from "@wiki-platform/retrieval-client";
 import { type AgentRunner, QueueFullError, SessionBusyError } from "./agent-host.js";
 import {
 	type ApiRequestContext,
@@ -23,7 +21,6 @@ export interface RouteDeps {
 	readonly bus: RunEventBus;
 	readonly wikiStore: GitWikiStore;
 	readonly wikiIndex: WikiIndex;
-	readonly retrieval: RetrievalClient;
 	readonly corpusRevision: string;
 	readonly knowledgeSpaceId: string;
 }
@@ -174,11 +171,6 @@ export function runRoutes(deps: RouteDeps) {
 			return true;
 		}
 
-		if (action === "citations" && context.method === "GET") {
-			sendJson(context.response, 200, { citations: await deps.store.listRunCitations(runId) });
-			return true;
-		}
-
 		if (action === "feedback" && context.method === "POST") {
 			const body = await readJson(context.request);
 			const rating = requireString(body, "rating", 32);
@@ -218,51 +210,6 @@ async function streamRunEvents(context: ApiRequestContext, deps: RouteDeps, runI
 	context.response.on("close", unsubscribe);
 }
 
-// -- citations ----------------------------------------------------------------
-
-export function citationRoutes(deps: RouteDeps) {
-	return async (context: ApiRequestContext): Promise<boolean> => {
-		const [api, resource, citationId, action] = context.segments;
-		if (api !== "api" || resource !== "citations" || !citationId || context.method !== "GET") {
-			return false;
-		}
-		const userId = requireUser(context);
-		const citation = await deps.store.getCitation(userId, citationId);
-		if (!citation) {
-			throw notFoundError("No such citation");
-		}
-
-		if (!action) {
-			sendJson(context.response, 200, { citation });
-			return true;
-		}
-
-		if (action !== "excerpt") {
-			return false;
-		}
-
-		// Expanding a citation re-reads the source through the Retrieval Service
-		// rather than serving the stored excerpt, so the user sees the file as it is
-		// now — and a source that changed since the answer fails loudly instead of
-		// showing text that no longer exists at that revision.
-		if (citation.locator.kind !== "lines") {
-			throw badRequest("Only line-addressed citations can be expanded");
-		}
-		const requested = Number.parseInt(context.url.searchParams.get("context") ?? "20", 10);
-		const padding = Number.isInteger(requested) ? Math.max(0, Math.min(requested, 80)) : 20;
-		const startLine = Math.max(1, citation.locator.startLine - padding);
-		const endLine = Math.min(citation.locator.endLine + padding, startLine + MAX_EVIDENCE_LINES - 1);
-
-		const read = await deps.retrieval.read({ path: citation.relativePath, startLine, endLine });
-		sendJson(context.response, 200, {
-			citation,
-			locatorLabel: describeLocator(citation.locator),
-			excerpt: { ...read, matchesStoredHash: read.content_sha256 === citation.contentHash },
-		});
-		return true;
-	};
-}
-
 // -- wiki ---------------------------------------------------------------------
 
 export function wikiRoutes(deps: RouteDeps) {
@@ -300,5 +247,5 @@ export function wikiRoutes(deps: RouteDeps) {
 }
 
 export function allRoutes(deps: RouteDeps) {
-	return [healthRoute(deps), sessionRoutes(deps), runRoutes(deps), citationRoutes(deps), wikiRoutes(deps)];
+	return [healthRoute(deps), sessionRoutes(deps), runRoutes(deps), wikiRoutes(deps)];
 }

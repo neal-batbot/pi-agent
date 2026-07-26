@@ -23,7 +23,7 @@
 			"@wiki-platform/contracts": ["./packages/wiki-contracts/src/index.ts"],
 			"@wiki-platform/db": ["./packages/wiki-db/src/index.ts"],
 			"@wiki-platform/pages": ["./packages/wiki-pages/src/index.ts"],
-			"@wiki-platform/retrieval-client": ["./packages/wiki-retrieval-client/src/index.ts"],
+			"@wiki-platform/vfs": ["./packages/wiki-vfs/src/index.ts"],
 			"@wiki-platform/worker": ["./packages/wiki-worker/src/index.ts"],
 			"@wiki-platform/pack-mcu-dsp": ["./packages/wiki-pack-mcu-dsp/src/index.ts"]
 		}

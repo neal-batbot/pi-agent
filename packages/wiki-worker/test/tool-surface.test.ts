@@ -1,5 +1,9 @@
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { FORBIDDEN_TOOL_NAMES, KNOWLEDGE_TOOL_NAMES, type WikiRunEvent } from "@wiki-platform/contracts";
-import type { RetrievalClient } from "@wiki-platform/retrieval-client";
+import { seedWikiRepository } from "@wiki-platform/pack-mcu-dsp";
+import { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
 import { afterEach, describe, expect, it } from "vitest";
 import { KnowledgeSessionRuntime, ToolSurfaceViolation } from "../src/knowledge-session-runtime.js";
 import { createModelGateway } from "../src/model-gateway.js";
@@ -22,11 +26,13 @@ const gateway = createModelGateway({
 	apiKey: "not-a-real-key",
 });
 
-const retrieval = {
-	resolve: async () => {
-		throw new Error("not called");
-	},
-} as unknown as RetrievalClient;
+const scratch = mkdtempSync(path.join(tmpdir(), "wiki-worker-surface-"));
+const corpusRoot = path.join(scratch, "corpus");
+const wikiRoot = path.join(scratch, "wiki");
+mkdirSync(corpusRoot);
+seedWikiRepository(wikiRoot);
+const wikiStore = new GitWikiStore({ repositoryPath: wikiRoot });
+const wikiIndex = new WikiIndex();
 
 const runtimes: KnowledgeSessionRuntime[] = [];
 
@@ -35,16 +41,11 @@ function createRuntime(events: WikiRunEvent[] = []): KnowledgeSessionRuntime {
 		sessionId: "session-1",
 		knowledgeSpaceId: "space-1",
 		corpusRevision: "sha256:test",
+		corpusRoot,
 		gateway,
-		retrieval,
-		wiki: {
-			search: () => [],
-			readPage: async () => Promise.reject(new Error("not called")),
-			writePage: async () => Promise.reject(new Error("not called")),
-		},
+		wikiStore,
+		wikiIndex,
 		onEvent: (event) => events.push(event),
-		onCitation: () => {},
-		onSignal: () => {},
 	});
 	runtimes.push(runtime);
 	return runtime;
@@ -61,9 +62,10 @@ describe("the session's tool surface", () => {
 		const runtime = createRuntime();
 		await runtime.start();
 		expect([...runtime.activeToolNames].sort()).toEqual([...KNOWLEDGE_TOOL_NAMES].sort());
+		expect((runtime as unknown as { vfs?: unknown }).vfs).toBeDefined();
 	});
 
-	it("exposes no shell, file or search tool from Pi's built-in set", async () => {
+	it("does not expose any additional Pi built-in tool", async () => {
 		const runtime = createRuntime();
 		await runtime.start();
 		for (const forbidden of FORBIDDEN_TOOL_NAMES) {
@@ -73,14 +75,14 @@ describe("the session's tool surface", () => {
 
 	it("refuses to serve a session whose tool surface does not match the contract", () => {
 		const runtime = createRuntime();
-		Object.defineProperty(runtime, "activeToolNames", { get: () => [...KNOWLEDGE_TOOL_NAMES, "bash"] });
+		Object.defineProperty(runtime, "activeToolNames", { get: () => [...KNOWLEDGE_TOOL_NAMES, "extra"] });
 		expect(() => runtime.assertToolSurface()).toThrow(ToolSurfaceViolation);
 	});
 
 	it("names the offending tools when it refuses", () => {
 		const runtime = createRuntime();
-		Object.defineProperty(runtime, "activeToolNames", { get: () => ["bash"] });
-		expect(() => runtime.assertToolSurface()).toThrow(/bash/);
+		Object.defineProperty(runtime, "activeToolNames", { get: () => ["extra"] });
+		expect(() => runtime.assertToolSurface()).toThrow(/extra/);
 	});
 });
 
@@ -102,48 +104,5 @@ describe("the Model Gateway", () => {
 		const runtime = createRuntime();
 		await runtime.start();
 		expect(JSON.stringify(runtime.activeToolNames)).not.toContain("not-a-real-key");
-	});
-});
-
-describe("tool gate chaining", () => {
-	it("keeps Pi's own hook in place instead of replacing it", async () => {
-		const runtime = createRuntime();
-		await runtime.start();
-		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
-
-		// AgentSession installs its own beforeToolCall to bridge extension tool_call
-		// hooks. Overwriting it would silently disable every extension gate,
-		// including the Domain Pack's, so the platform must chain rather than assign.
-		expect(typeof agent.beforeToolCall).toBe("function");
-		const verdict = await (agent.beforeToolCall as (context: unknown) => Promise<{ block?: boolean } | undefined>)({
-			toolCall: { name: "bash" },
-			args: {},
-		});
-		expect(verdict?.block).toBe(true);
-	});
-
-	it("charges the tool-call budget exactly once per admitted call", async () => {
-		const runtime = createRuntime();
-		await runtime.start();
-		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
-		const budget = (runtime as unknown as { budget: { toolCallsUsed: number } }).budget;
-
-		const before = budget.toolCallsUsed;
-		await (agent.beforeToolCall as (context: unknown) => Promise<unknown>)({
-			toolCall: { name: "search_wiki" },
-			args: { query: "adc" },
-		});
-		expect(budget.toolCallsUsed).toBe(before + 1);
-	});
-
-	it("does not charge a blocked call", async () => {
-		const runtime = createRuntime();
-		await runtime.start();
-		const agent = (runtime as unknown as { session: { agent: Record<string, unknown> } }).session.agent;
-		const budget = (runtime as unknown as { budget: { toolCallsUsed: number } }).budget;
-
-		const before = budget.toolCallsUsed;
-		await (agent.beforeToolCall as (context: unknown) => Promise<unknown>)({ toolCall: { name: "bash" }, args: {} });
-		expect(budget.toolCallsUsed).toBe(before);
 	});
 });

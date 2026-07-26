@@ -69,20 +69,20 @@ describe("what reaches the browser", () => {
 		const start = subject.fromAgentEvent({
 			type: "tool_execution_start",
 			toolCallId: "c1",
-			toolName: "search_evidence",
-			args: { query: "ADC" },
+			toolName: "bash",
+			args: { command: "rg ADC /corpus" },
 		});
 		expect(start).toMatchObject({
 			type: "tool_start",
 			toolCallId: "c1",
-			tool: "search_evidence",
-			argsSummary: 'query="ADC"',
+			tool: "bash",
+			argsSummary: 'command="rg ADC /corpus"',
 		});
 
 		const end = subject.fromAgentEvent({
 			type: "tool_execution_end",
 			toolCallId: "c1",
-			toolName: "search_evidence",
+			toolName: "bash",
 			durationMs: 42,
 		});
 		expect(end).toMatchObject({ type: "tool_end", ok: true, durationMs: 42 });
@@ -123,7 +123,7 @@ function normalizerSequence() {
 	const subject = normalizer();
 	return [
 		subject.runStart(),
-		subject.fromAgentEvent({ type: "tool_execution_start", toolCallId: "c1", toolName: "search_wiki", args: {} }),
+		subject.fromAgentEvent({ type: "tool_execution_start", toolCallId: "c1", toolName: "read", args: {} }),
 		subject.fromAgentEvent({ type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "hi" } }),
 		subject.runEnd("completed"),
 	].filter((event) => event !== undefined);
@@ -138,7 +138,7 @@ describe("provider failures", () => {
 		});
 		expect(event).toMatchObject({
 			type: "run_error",
-			error: { code: "RETRIEVAL_UNAVAILABLE", message: "401 invalid x-api-key" },
+			error: { code: "INVALID_REQUEST", message: "401 invalid x-api-key" },
 		});
 		expect(subject.hadProviderError).toBe(true);
 	});

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { parseFrontmatter, serializeFrontmatter } from "./frontmatter.js";
@@ -8,6 +8,10 @@ import { type WikiPage, WikiPageError, type WikiPageFrontmatter, type WikiRevisi
 const run = promisify(execFile);
 
 const PAGE_ID_PATTERN = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/;
+
+export function isValidWikiPageId(pageId: string): boolean {
+	return PAGE_ID_PATTERN.test(pageId);
+}
 
 export interface GitWikiStoreOptions {
 	/** Working tree of the Published Wiki repository. */
@@ -118,6 +122,13 @@ export class GitWikiStore {
 		return task;
 	}
 
+	/** Removes one page and records the deletion in the same serialized history. */
+	async deletePage(pageId: string, commitMessage: string): Promise<WikiRevisionRef> {
+		const task = this.writeQueue.then(() => this.deletePageNow(pageId, commitMessage));
+		this.writeQueue = task.catch(() => undefined);
+		return task;
+	}
+
 	private async writePageNow(
 		pageId: string,
 		frontmatter: Omit<WikiPageFrontmatter, "pageId">,
@@ -145,9 +156,28 @@ export class GitWikiStore {
 		return this.currentRevision();
 	}
 
+	private async deletePageNow(pageId: string, commitMessage: string): Promise<WikiRevisionRef> {
+		const relativePath = this.pathForPageId(pageId);
+		await unlink(path.join(this.repositoryPath, relativePath));
+		await this.git(["add", "--", relativePath]);
+		await this.git([
+			"-c",
+			"user.name=Wiki Platform",
+			"-c",
+			"user.email=wiki-platform@localhost",
+			"commit",
+			"--quiet",
+			"-m",
+			commitMessage,
+			"--",
+			relativePath,
+		]);
+		return this.currentRevision();
+	}
+
 	/** Rejects a page id that could escape the `pages/` directory. */
 	private pathForPageId(pageId: string): string {
-		if (!PAGE_ID_PATTERN.test(pageId)) {
+		if (!isValidWikiPageId(pageId)) {
 			throw new WikiPageError("PATH_REJECTED", `"${pageId}" is not a valid page id`);
 		}
 		return `pages/${pageId}.md`;

@@ -1,4 +1,4 @@
-import type { EvidenceCitation, TargetResolution, ToolError, WikiRunEvent } from "@wiki-platform/contracts";
+import type { ToolError, WikiRunEvent } from "@wiki-platform/contracts";
 import type { StoredMessage } from "./api.js";
 
 export interface ToolActivity {
@@ -10,20 +10,12 @@ export interface ToolActivity {
 	readonly truncated?: boolean;
 }
 
-export interface UnresolvedNotice {
-	readonly reason: string;
-	readonly missingEvidence: readonly string[];
-}
-
 export interface RunState {
 	readonly runId?: string;
 	readonly streaming: boolean;
 	/** Assistant text accumulated so far this run. */
 	readonly answer: string;
-	readonly citations: readonly EvidenceCitation[];
 	readonly tools: readonly ToolActivity[];
-	readonly targetResolution?: TargetResolution;
-	readonly unresolved?: UnresolvedNotice;
 	readonly error?: ToolError;
 	readonly outcome?: string;
 	/** Highest sequence number applied, for `Last-Event-ID` on reconnect. */
@@ -34,7 +26,6 @@ export interface RunState {
 export const EMPTY_RUN_STATE: RunState = {
 	streaming: false,
 	answer: "",
-	citations: [],
 	tools: [],
 	lastSeq: -1,
 };
@@ -70,9 +61,6 @@ export function reduceRunEvent(state: ChatState, event: WikiRunEvent): ChatState
 		case "queue_update":
 			return { ...state, run: { ...run, queuePosition: event.position } };
 
-		case "target_resolution":
-			return { ...state, run: { ...run, targetResolution: event.resolution } };
-
 		case "text_delta":
 			return { ...state, run: { ...run, answer: run.answer + event.delta, queuePosition: undefined } };
 
@@ -106,19 +94,6 @@ export function reduceRunEvent(state: ChatState, event: WikiRunEvent): ChatState
 				},
 			};
 
-		case "citation":
-			// Citations arrive as evidence is gathered, so the panel fills while the
-			// answer is still being written — the user watches the sourcing happen.
-			return run.citations.some((existing) => existing.citationId === event.citation.citationId)
-				? { ...state, run }
-				: { ...state, run: { ...run, citations: [...run.citations, event.citation] } };
-
-		case "unresolved":
-			return {
-				...state,
-				run: { ...run, unresolved: { reason: event.reason, missingEvidence: event.missingEvidence } },
-			};
-
 		case "run_error":
 			return { ...state, run: { ...run, error: event.error } };
 
@@ -144,15 +119,4 @@ export function appendLocalUserMessage(state: ChatState, content: string, at = n
 		messages: [...state.messages, { id: `local-${at}`, role: "user", content, createdAt: at }],
 		run: { ...EMPTY_RUN_STATE, streaming: true },
 	};
-}
-
-/**
- * Whether the answer should be presented as a real answer.
- *
- * An unresolved run, or one whose evidence never materialized, must not be shown
- * as though it were sourced — that presentation is the failure this platform
- * exists to prevent.
- */
-export function answerIsEvidenced(run: RunState): boolean {
-	return !run.unresolved && !run.error && run.citations.length > 0;
 }

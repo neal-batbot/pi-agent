@@ -1,7 +1,7 @@
 {
 	"name": "@wiki-platform/pack-mcu-dsp",
 	"version": "0.1.0",
-	"description": "NOVOSENSE MCU / DSP Domain Pack — a Pi Package supplying retrieval tools, evidence rules and Wiki templates",
+	"description": "NOVOSENSE MCU / DSP Domain Pack — a Pi Package supplying repository tools, investigation guidance and Wiki templates",
 	"private": true,
 	"type": "module",
 	"main": "./dist/index.js",
@@ -41,7 +41,7 @@
 		"@earendil-works/pi-coding-agent": "^0.74.0",
 		"@wiki-platform/contracts": "0.1.0",
 		"@wiki-platform/pages": "0.1.0",
-		"@wiki-platform/retrieval-client": "0.1.0",
+		"@wiki-platform/vfs": "0.1.0",
 		"typebox": "^1.1.24"
 	},
 	"devDependencies": {

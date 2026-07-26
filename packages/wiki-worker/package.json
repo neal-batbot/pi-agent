@@ -1,7 +1,7 @@
 {
 	"name": "@wiki-platform/worker",
 	"version": "0.1.0",
-	"description": "Hosts a Pi AgentSession per Knowledge Session with tool policy, turn budgets and normalized events",
+	"description": "Hosts a Pi AgentSession per Knowledge Session over a bounded virtual repository",
 	"private": true,
 	"type": "module",
 	"main": "./dist/index.js",
@@ -28,7 +28,7 @@
 		"@wiki-platform/contracts": "0.1.0",
 		"@wiki-platform/pack-mcu-dsp": "0.1.0",
 		"@wiki-platform/pages": "0.1.0",
-		"@wiki-platform/retrieval-client": "0.1.0"
+		"@wiki-platform/vfs": "0.1.0"
 	},
 	"devDependencies": {
 		"typescript": "^5.9.2",

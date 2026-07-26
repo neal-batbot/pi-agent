@@ -3,9 +3,6 @@ import type { AuthConfig } from "./config.js";
 import type { ApiRequestContext } from "./http.js";
 import { unauthorized } from "./http.js";
 
-/** Header the browser client sends. */
-export const ACCESS_TOKEN_HEADER = "x-wiki-token";
-
 /**
  * Verifies a Barbot agent JWT offline (HS256, shared secret).
  *
@@ -39,8 +36,8 @@ export function verifyBarbotToken(token: string, secret: string): { userId: stri
 /**
  * Authenticates the request and sets `context.userId`.
  *
- * In "token" mode (Phase 1) a single shared token is compared in constant time.
- * In "barbot" mode (Phase 2) the bearer is verified as a Barbot HS256 JWT; the
+ * In anonymous mode, the local single-user identity is assigned without a browser
+ * credential. In Barbot mode, the bearer is verified as a Barbot HS256 JWT; the
  * userId comes from the JWT's `sub` claim, no round-trip to the platform needed.
  *
  * `context.userId` is the ONLY channel downstream handlers use for identity:
@@ -48,47 +45,28 @@ export function verifyBarbotToken(token: string, secret: string): { userId: stri
  * become a data leak.
  */
 export function authenticate(context: ApiRequestContext, auth: AuthConfig): void {
-	const presented = readToken(context);
-	if (!presented) {
-		throw unauthorized("A valid access token is required");
-	}
-	if (auth.mode === "token") {
-		if (!constantTimeEquals(presented, auth.expectedToken)) {
-			throw unauthorized("A valid access token is required");
-		}
+	if (auth.mode === "anonymous") {
 		context.userId = auth.userId;
-	} else {
-		const claims = verifyBarbotToken(presented, auth.jwtSecret);
-		if (!claims) {
-			throw unauthorized("A valid Barbot agent token is required");
-		}
-		context.userId = claims.userId;
+		return;
 	}
+	const presented = readBarbotToken(context);
+	if (!presented) {
+		throw unauthorized("A valid Barbot agent token is required");
+	}
+	const claims = verifyBarbotToken(presented, auth.jwtSecret);
+	if (!claims) {
+		throw unauthorized("A valid Barbot agent token is required");
+	}
+	context.userId = claims.userId;
 }
 
-function readToken(context: ApiRequestContext): string | undefined {
-	const header = context.request.headers[ACCESS_TOKEN_HEADER];
-	if (typeof header === "string" && header.length > 0) {
-		return header;
-	}
+function readBarbotToken(context: ApiRequestContext): string | undefined {
 	const authorization = context.request.headers.authorization;
 	if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
 		return authorization.slice("Bearer ".length);
 	}
-	// EventSource cannot set headers, so the SSE endpoint accepts the token as a
-	// query parameter. It never leaves the loopback interface, and Phase 2's cookie
-	// removes the need entirely.
+	// EventSource cannot set headers, so the SSE endpoint accepts the Barbot JWT as
+	// a query parameter.
 	const fromQuery = context.url.searchParams.get("token");
 	return fromQuery ?? undefined;
-}
-
-function constantTimeEquals(left: string, right: string): boolean {
-	const leftBytes = Buffer.from(left, "utf8");
-	const rightBytes = Buffer.from(right, "utf8");
-	if (leftBytes.byteLength !== rightBytes.byteLength) {
-		// Compare against itself so the timing does not depend on length either.
-		timingSafeEqual(leftBytes, leftBytes);
-		return false;
-	}
-	return timingSafeEqual(leftBytes, rightBytes);
 }

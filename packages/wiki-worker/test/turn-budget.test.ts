@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	DEFAULT_OUTPUT_BUDGET_BYTES,
-	DEFAULT_TOOL_CALL_BUDGET,
-	DEFAULT_TURN_DEADLINE_MS,
-	TurnBudget,
-} from "../src/turn-budget.js";
+import { DEFAULT_OUTPUT_BUDGET_BYTES, DEFAULT_TURN_DEADLINE_MS, TurnBudget } from "../src/turn-budget.js";
 
 function clockFrom(start = 0) {
 	let current = start;
@@ -17,19 +12,19 @@ function clockFrom(start = 0) {
 }
 
 describe("defaults match the design's launch safeguards", () => {
-	it("allows 120 seconds, 12 tool calls and 256 KiB of tool output", () => {
+	it("allows 120 seconds and 256 KiB of tool output", () => {
 		expect(DEFAULT_TURN_DEADLINE_MS).toBe(120_000);
-		expect(DEFAULT_TOOL_CALL_BUDGET).toBe(12);
 		expect(DEFAULT_OUTPUT_BUDGET_BYTES).toBe(256 * 1024);
 	});
 });
 
-describe("tool call budget", () => {
-	it("counts calls", () => {
+describe("tool call metrics", () => {
+	it("counts calls without imposing a limit", () => {
 		const budget = new TurnBudget();
-		budget.consumeToolCall();
-		budget.consumeToolCall();
-		expect(budget.toolCallsUsed).toBe(2);
+		for (let index = 0; index < 100; index += 1) {
+			budget.consumeToolCall();
+		}
+		expect(budget.toolCallsUsed).toBe(100);
 	});
 
 	it("resets at the start of each turn", () => {
@@ -88,15 +83,14 @@ describe("output budget", () => {
 		expect(budget.outputExhausted()).toBe(false);
 	});
 
-	it("reports a snapshot the tool gate can evaluate against", () => {
+	it("reports a snapshot for run metrics", () => {
 		const clock = clockFrom();
-		const budget = new TurnBudget({ deadlineMs: 1000, toolCallBudget: 3, outputBudgetBytes: 50, now: clock.now });
+		const budget = new TurnBudget({ deadlineMs: 1000, outputBudgetBytes: 50, now: clock.now });
 		budget.consumeToolCall();
 		budget.consumeOutput(10);
 		clock.advance(100);
 		expect(budget.snapshot()).toEqual({
 			toolCallsUsed: 1,
-			toolCallBudget: 3,
 			remainingMs: 900,
 			outputBytesUsed: 10,
 			outputBudgetBytes: 50,

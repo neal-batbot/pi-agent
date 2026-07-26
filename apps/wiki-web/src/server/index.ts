@@ -3,17 +3,16 @@ import { createServer } from "node:http";
 import { migrate, SqliteDriver } from "@wiki-platform/db";
 import { PACK_ID, PACK_VERSION, seedWikiRepository } from "@wiki-platform/pack-mcu-dsp";
 import { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
+import { computeCorpusRevision } from "@wiki-platform/vfs";
 import { createModelGateway, modelGatewayFromEnv } from "@wiki-platform/worker";
 import { AgentHost } from "./agent-host.js";
 import { authenticate } from "./auth.js";
 import { loadConfig, type PlatformConfig } from "./config.js";
 import { createRequestContext, notFound, sendError } from "./http.js";
-import { startRetrieval } from "./retrieval-supervisor.js";
 import { allRoutes, type RouteDeps } from "./routes.js";
 import { RunEventBus } from "./sse.js";
 import { serveStatic } from "./static-assets.js";
 import { PlatformStore } from "./store.js";
-import { createWikiReader } from "./wiki-reader.js";
 
 export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	mkdirSync(config.dataDir, { recursive: true });
@@ -22,7 +21,7 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	await migrate(database);
 	await ensureSpaceAndUser(database, config);
 
-	const retrieval = await startRetrieval(config);
+	const corpusRevision = await computeCorpusRevision(config.corpusRoot);
 
 	// Seeding is idempotent and refuses to touch an existing repository, so a
 	// restart never rewrites publication history.
@@ -39,9 +38,10 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		store,
 		bus,
 		gateway,
-		retrieval: retrieval.client,
-		wiki: createWikiReader(wikiStore, wikiIndex),
-		corpusRevision: retrieval.corpusRevision,
+		corpusRoot: config.corpusRoot,
+		corpusRevision,
+		wikiStore,
+		wikiIndex,
 		knowledgeSpaceId: config.knowledgeSpaceId,
 	});
 
@@ -51,13 +51,12 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		bus,
 		wikiStore,
 		wikiIndex,
-		retrieval: retrieval.client,
-		corpusRevision: retrieval.corpusRevision,
+		corpusRevision,
 		knowledgeSpaceId: config.knowledgeSpaceId,
 	};
 	const routes = allRoutes(deps);
 
-	// In Barbot mode, users are upserted the first time they authenticate.
+	// In Barbot mode, users are upserted on their first authenticated request.
 	// An in-memory Set avoids a DB round-trip on every subsequent request.
 	const seenUsers = new Set<string>();
 
@@ -70,8 +69,8 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 					await serveStatic(context);
 					return;
 				}
-				// Authentication runs before routing, so no handler can be reached
-				// anonymously by being added without a check.
+				// This assigns either the local single-user identity or a verified
+				// Barbot identity before routing.
 				authenticate(context, config.auth);
 				if (config.auth.mode === "barbot" && context.userId && !seenUsers.has(context.userId)) {
 					await store.ensureUser(context.userId);
@@ -96,7 +95,7 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	server.listen(config.port, config.host, () => {
 		process.stdout.write(
 			`wiki-platform listening on http://${config.host}:${config.port}\n` +
-				`  corpus revision: ${retrieval.corpusRevision}\n` +
+				`  corpus revision: ${corpusRevision}\n` +
 				`  domain pack:     ${PACK_ID}@${PACK_VERSION}\n` +
 				`  wiki:            ${seed.repositoryPath} (${seed.pages} pages, ${seed.created ? "seeded" : "existing"})\n`,
 		);
@@ -104,7 +103,6 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 
 	const shutdown = () => {
 		server.close();
-		retrieval.stop();
 		void database.close();
 	};
 	process.once("SIGINT", shutdown);
@@ -116,8 +114,8 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 /**
  * Seeds the organization and Knowledge Space on first boot.
  *
- * In "token" mode (Phase 1) a single hard-coded owner user is also created so
- * foreign keys hold from the first request. In "barbot" mode users are Barbot
+ * In anonymous mode, a single local owner is created so foreign keys hold from
+ * the first request. In Barbot mode users are Barbot
  * identities: they are upserted per-request on first sight, so no pre-seeded user
  * is needed here.
  */
@@ -138,7 +136,7 @@ async function ensureSpaceAndUser(database: SqliteDriver, config: PlatformConfig
 				[config.knowledgeSpaceId, organizationId, "NOVOSENSE MCU / DSP", "First Knowledge Space", at],
 			);
 		}
-		if (config.auth.mode === "token") {
+		if (config.auth.mode === "anonymous") {
 			const { userId } = config.auth;
 			if (!(await tx.queryOne("SELECT id FROM users WHERE id = $1", [userId]))) {
 				await tx.execute(

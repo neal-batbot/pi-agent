@@ -1,4 +1,4 @@
-import type { EvidenceCitation, RunOutcome, RunUsage, ToolError, WikiRunEvent } from "@wiki-platform/contracts";
+import type { RunOutcome, RunUsage, ToolError, WikiRunEvent } from "@wiki-platform/contracts";
 import { EMPTY_RUN_USAGE } from "@wiki-platform/contracts";
 
 export interface NormalizerOptions {
@@ -44,14 +44,6 @@ export class EventNormalizer {
 
 	queueUpdate(position: number): WikiRunEvent {
 		return this.stamp({ type: "queue_update", position });
-	}
-
-	citation(citation: EvidenceCitation): WikiRunEvent {
-		return this.stamp({ type: "citation", citation });
-	}
-
-	unresolved(reason: string, missingEvidence: readonly string[]): WikiRunEvent {
-		return this.stamp({ type: "unresolved", reason, missingEvidence });
 	}
 
 	runError(error: ToolError): WikiRunEvent {
@@ -117,7 +109,7 @@ export class EventNormalizer {
 				return this.stamp({
 					type: "run_error",
 					error: {
-						code: "RETRIEVAL_UNAVAILABLE",
+						code: "INVALID_REQUEST",
 						message: asString(assistant.errorMessage) ?? "The model provider rejected the request",
 					},
 				});

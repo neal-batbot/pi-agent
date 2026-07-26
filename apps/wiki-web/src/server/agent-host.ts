@@ -1,8 +1,6 @@
 import type { RunOutcome, RunUsage, WikiRunEvent } from "@wiki-platform/contracts";
 import { EMPTY_RUN_USAGE, nowIso } from "@wiki-platform/contracts";
-import type { WikiReader } from "@wiki-platform/pack-mcu-dsp";
-import { PACK_ID, PACK_VERSION } from "@wiki-platform/pack-mcu-dsp";
-import type { RetrievalClient } from "@wiki-platform/retrieval-client";
+import type { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
 import { KnowledgeSessionRuntime, type ModelGateway } from "@wiki-platform/worker";
 import type { RunEventBus } from "./sse.js";
 import type { PlatformStore } from "./store.js";
@@ -11,9 +9,10 @@ export interface AgentHostOptions {
 	readonly store: PlatformStore;
 	readonly bus: RunEventBus;
 	readonly gateway: ModelGateway;
-	readonly retrieval: RetrievalClient;
-	readonly wiki: WikiReader;
+	readonly corpusRoot: string;
 	readonly corpusRevision: string;
+	readonly wikiStore: GitWikiStore;
+	readonly wikiIndex: WikiIndex;
 	readonly knowledgeSpaceId: string;
 	/** Simultaneously running turns. Six is the design's launch safeguard. */
 	readonly maxConcurrentRuns?: number;
@@ -100,30 +99,17 @@ export class AgentHost implements AgentRunner {
 	 */
 	async run(input: { runId: string; sessionId: string; prompt: string }): Promise<void> {
 		const { store, bus } = this.options;
-		const session = await store.findSessionById(input.sessionId);
 
 		const runtime = new KnowledgeSessionRuntime({
 			sessionId: input.sessionId,
 			knowledgeSpaceId: this.options.knowledgeSpaceId,
+			corpusRoot: this.options.corpusRoot,
 			corpusRevision: this.options.corpusRevision,
+			wikiStore: this.options.wikiStore,
+			wikiIndex: this.options.wikiIndex,
 			gateway: this.options.gateway,
-			retrieval: this.options.retrieval,
-			wiki: this.options.wiki,
-			initialTarget: session?.targetContext,
 			onEvent: (event) => {
 				void this.persistAndPublish(event);
-			},
-			onCitation: (citation) => {
-				void store.appendCitation(input.runId, input.sessionId, citation).catch(() => undefined);
-			},
-			onSignal: (draft) => {
-				void store
-					.recordSignal(draft, {
-						packId: PACK_ID,
-						packVersion: PACK_VERSION,
-						corpusRevision: this.options.corpusRevision,
-					})
-					.catch(() => undefined);
 			},
 		});
 
@@ -134,20 +120,13 @@ export class AgentHost implements AgentRunner {
 			await store.markRunStarted(input.runId);
 			const result = await runtime.prompt(input.runId, input.prompt);
 
-			const target = runtime.targetContext;
-			if (target) {
-				await store.saveTargetContext(input.sessionId, target);
-			}
-
 			const events = await store.listRunEvents(input.runId);
 			const answer = collectAnswerText(events);
 			if (answer.length > 0) {
 				await store.appendMessage(input.sessionId, "assistant", answer, input.runId);
 			}
 
-			const outcome: RunOutcome = events.some((event) => event.type === "unresolved")
-				? "unresolved"
-				: toRunOutcome(result.outcome);
+			const outcome: RunOutcome = toRunOutcome(result.outcome);
 			await store.finishRun(input.runId, outcome, usageFrom(events));
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
@@ -157,7 +136,7 @@ export class AgentHost implements AgentRunner {
 				type: "run_error",
 				runId: input.runId,
 				seq,
-				error: { code: "RETRIEVAL_UNAVAILABLE", message },
+				error: { code: "INVALID_REQUEST", message },
 				at,
 			});
 			await this.persistAndPublish({

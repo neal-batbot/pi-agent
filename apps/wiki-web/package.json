@@ -19,7 +19,7 @@
 		"@wiki-platform/db": "0.1.0",
 		"@wiki-platform/pack-mcu-dsp": "0.1.0",
 		"@wiki-platform/pages": "0.1.0",
-		"@wiki-platform/retrieval-client": "0.1.0",
+		"@wiki-platform/vfs": "0.1.0",
 		"@wiki-platform/worker": "0.1.0",
 		"lit": "^3.3.1",
 		"vite": "^7.2.4",
