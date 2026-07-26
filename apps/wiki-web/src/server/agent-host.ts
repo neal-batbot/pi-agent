@@ -1,7 +1,14 @@
 import type { RunOutcome, RunUsage, WikiRunEvent } from "@wiki-platform/contracts";
 import { EMPTY_RUN_USAGE, nowIso } from "@wiki-platform/contracts";
 import type { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
-import { KnowledgeSessionRuntime, type ModelGateway } from "@wiki-platform/worker";
+import {
+	type CollectedWikiChanges,
+	commitWikiChanges,
+	composePromptWithHistory,
+	KnowledgeSessionRuntime,
+	type ModelGateway,
+} from "@wiki-platform/worker";
+import { logEvent } from "./log.js";
 import type { RunEventBus } from "./sse.js";
 import type { PlatformStore } from "./store.js";
 
@@ -18,6 +25,22 @@ export interface AgentHostOptions {
 	readonly maxConcurrentRuns?: number;
 }
 
+export interface AdmitInput {
+	readonly sessionId: string;
+	readonly userId: string;
+	/** From the user's quota; how many turns this user may run at once. */
+	readonly userConcurrentLimit: number;
+}
+
+export interface RunInput {
+	readonly runId: string;
+	readonly sessionId: string;
+	readonly userId: string;
+	/** The stored message carrying this prompt, excluded from injected history. */
+	readonly userMessageId: string;
+	readonly prompt: string;
+}
+
 /**
  * What the routes need from the Agent layer.
  *
@@ -25,26 +48,40 @@ export interface AgentHostOptions {
  * hands work off, and should not be able to reach into runtime internals. It also
  * lets route tests substitute a recorder instead of booting a real Pi session.
  */
+export interface RunMetrics {
+	readonly startedTotal: number;
+	readonly finishedTotal: number;
+	readonly failedTotal: number;
+}
+
 export interface AgentRunner {
 	readonly runningCount: number;
 	readonly capacity: number;
+	readonly metrics: RunMetrics;
 	isSessionBusy(sessionId: string): boolean;
-	admit(sessionId: string): void;
-	run(input: { runId: string; sessionId: string; prompt: string }): Promise<void>;
+	admit(input: AdmitInput): void;
+	run(input: RunInput): Promise<void>;
 	abort(runId: string): Promise<boolean>;
 }
 
 export class QueueFullError extends Error {
 	constructor(limit: number) {
-		super(`The platform is at its limit of ${limit} concurrent Agent runs. Try again shortly.`);
+		super(`平台已达到 ${limit} 个并发调查的上限，请稍后再试。`);
 		this.name = "QueueFullError";
 	}
 }
 
 export class SessionBusyError extends Error {
 	constructor() {
-		super("This session already has a run in progress");
+		super("这个会话已有一轮回答在进行。");
 		this.name = "SessionBusyError";
+	}
+}
+
+export class UserBusyError extends Error {
+	constructor(limit: number) {
+		super(`你已有 ${limit} 轮回答在进行，请等当前回答完成后再提问。`);
+		this.name = "UserBusyError";
 	}
 }
 
@@ -64,7 +101,10 @@ export class SessionBusyError extends Error {
 export class AgentHost implements AgentRunner {
 	private readonly options: AgentHostOptions;
 	private readonly maxConcurrentRuns: number;
-	private readonly active = new Map<string, { sessionId: string; runtime: KnowledgeSessionRuntime }>();
+	private readonly active = new Map<string, { sessionId: string; userId: string; runtime: KnowledgeSessionRuntime }>();
+	/** Runs whose durable log rejected a write; they must not finish as successes. */
+	private readonly persistFailures = new Set<string>();
+	private stats: RunMetrics = { startedTotal: 0, finishedTotal: 0, failedTotal: 0 };
 
 	constructor(options: AgentHostOptions) {
 		this.options = options;
@@ -79,25 +119,28 @@ export class AgentHost implements AgentRunner {
 		return this.maxConcurrentRuns;
 	}
 
+	get metrics(): RunMetrics {
+		return this.stats;
+	}
+
 	isSessionBusy(sessionId: string): boolean {
 		return [...this.active.values()].some((run) => run.sessionId === sessionId);
 	}
 
-	/** Throws rather than queueing: Phase 1 has no persistent queue, so a refusal is honest. */
-	admit(sessionId: string): void {
-		if (this.isSessionBusy(sessionId)) {
-			throw new SessionBusyError();
-		}
-		if (this.active.size >= this.maxConcurrentRuns) {
-			throw new QueueFullError(this.maxConcurrentRuns);
-		}
+	/**
+	 * Throws rather than queueing: Phase 1 has no persistent queue, so a refusal is
+	 * honest. The per-user limit is what keeps one user from occupying the whole
+	 * platform cap with six parallel sessions.
+	 */
+	admit(input: AdmitInput): void {
+		checkAdmission([...this.active.values()], input, this.maxConcurrentRuns);
 	}
 
 	/**
 	 * Runs one turn to completion. The HTTP request that triggered it has already
 	 * returned; the browser follows along over SSE.
 	 */
-	async run(input: { runId: string; sessionId: string; prompt: string }): Promise<void> {
+	async run(input: RunInput): Promise<void> {
 		const { store, bus } = this.options;
 
 		const runtime = new KnowledgeSessionRuntime({
@@ -113,12 +156,27 @@ export class AgentHost implements AgentRunner {
 			},
 		});
 
-		this.active.set(input.runId, { sessionId: input.sessionId, runtime });
+		this.active.set(input.runId, { sessionId: input.sessionId, userId: input.userId, runtime });
 
 		try {
+			// Earlier turns give follow-up questions their context; the char budget in
+			// the composer keeps a long session from doubling every answer's input.
+			const history = (await store.listMessages(input.sessionId))
+				.filter((message) => message.id !== input.userMessageId)
+				.map((message) => ({ role: message.role, content: message.content }));
+
 			await runtime.start();
 			await store.markRunStarted(input.runId);
-			const result = await runtime.prompt(input.runId, input.prompt);
+			this.stats = { ...this.stats, startedTotal: this.stats.startedTotal + 1 };
+			logEvent("run_started", { runId: input.runId, sessionId: input.sessionId, userId: input.userId });
+			const result = await runtime.prompt(input.runId, composePromptWithHistory(history, input.prompt));
+
+			if (this.persistFailures.has(input.runId)) {
+				// The durable log is the source of the stored answer and of SSE replay.
+				// A gap in it means both would silently lose content, so the run fails
+				// loudly instead of completing with a corrupted transcript.
+				throw new Error("事件日志写入失败，这一轮的记录不完整。");
+			}
 
 			const events = await store.listRunEvents(input.runId);
 			const answer = collectAnswerText(events);
@@ -127,9 +185,20 @@ export class AgentHost implements AgentRunner {
 			}
 
 			const outcome: RunOutcome = toRunOutcome(result.outcome);
-			await store.finishRun(input.runId, outcome, usageFrom(events));
+			const usage = usageFrom(events);
+			await store.finishRun(input.runId, outcome, usage);
+			if (answer.length > 0) {
+				// The stored message now owns the answer; the delta rows are a second
+				// copy that only grows the event table.
+				await store.compactRunEvents(input.runId);
+			}
+			this.stats = { ...this.stats, finishedTotal: this.stats.finishedTotal + 1 };
+			logEvent("run_finished", { runId: input.runId, sessionId: input.sessionId, outcome, ...usage });
+			this.scheduleWikiCommit(input.runId, result.wikiChanges);
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
+			this.stats = { ...this.stats, failedTotal: this.stats.failedTotal + 1 };
+			logEvent("run_failed", { runId: input.runId, sessionId: input.sessionId, message });
 			const at = nowIso();
 			const seq = await store.nextRunEventSeq(input.runId);
 			await this.persistAndPublish({
@@ -150,9 +219,45 @@ export class AgentHost implements AgentRunner {
 			await store.finishRun(input.runId, "error", EMPTY_RUN_USAGE, { code: "INTERNAL", message });
 		} finally {
 			this.active.delete(input.runId);
+			this.persistFailures.delete(input.runId);
 			runtime.dispose();
 			bus.closeRun(input.runId);
 		}
+	}
+
+	/**
+	 * Commits the turn's Wiki edits off the run's critical path.
+	 *
+	 * Drafts were validated inside the turn; what remains is the git commit, which
+	 * `GitWikiStore` serializes platform-wide. Running it here means a run stops
+	 * holding its concurrency slot while other runs' commits drain. A failure
+	 * cannot be surfaced into the already-finished run, so it is logged with the
+	 * page ids — the draft content is reproducible from the transcript.
+	 */
+	private scheduleWikiCommit(runId: string, changes: CollectedWikiChanges): void {
+		if (changes.drafts.length === 0 && changes.deletedPageIds.length === 0) {
+			return;
+		}
+		void commitWikiChanges({
+			changes,
+			wikiStore: this.options.wikiStore,
+			wikiIndex: this.options.wikiIndex,
+			corpusRevision: this.options.corpusRevision,
+		})
+			.then((result) =>
+				logEvent("wiki_writeback_committed", {
+					runId,
+					pages: result.committedPageIds,
+					deleted: result.deletedPageIds,
+				}),
+			)
+			.catch((error) =>
+				logEvent("wiki_writeback_failed", {
+					runId,
+					pages: changes.drafts.map((draft) => draft.pageId),
+					message: error instanceof Error ? error.message : String(error),
+				}),
+			);
 	}
 
 	async abort(runId: string): Promise<boolean> {
@@ -165,15 +270,70 @@ export class AgentHost implements AgentRunner {
 	}
 
 	private async persistAndPublish(event: WikiRunEvent): Promise<void> {
-		try {
-			await this.options.store.appendRunEvent(event);
-		} catch {
-			// A duplicate sequence number means the event was already logged. Publish
-			// anyway: losing the live stream over a log write would be the worse
-			// failure, and the log already has the authoritative copy.
+		const result = await persistRunEvent(this.options.store, event);
+
+		if (result === "failed") {
+			// Persist-before-publish is the contract that makes SSE replay exact and
+			// the stored answer complete. A genuine log-write failure (disk full, lock
+			// timeout) breaks that contract, so the run is aborted rather than allowed
+			// to stream content that will never be on disk.
+			logEvent("run_event_persist_failed", { runId: event.runId, seq: event.seq, type: event.type });
+			this.persistFailures.add(event.runId);
+			void this.active.get(event.runId)?.runtime.abort();
+			return;
 		}
+
+		// A duplicate sequence number means the event was already logged; the log
+		// still has the authoritative copy, so publishing remains safe.
 		this.options.bus.publish(event);
 	}
+}
+
+/** The admission rules, kept pure so the ordering of refusals is testable. */
+export function checkAdmission(
+	activeRuns: readonly { sessionId: string; userId: string }[],
+	candidate: AdmitInput,
+	capacity: number,
+): void {
+	if (activeRuns.some((run) => run.sessionId === candidate.sessionId)) {
+		throw new SessionBusyError();
+	}
+	const runningForUser = activeRuns.filter((run) => run.userId === candidate.userId).length;
+	if (runningForUser >= candidate.userConcurrentLimit) {
+		throw new UserBusyError(candidate.userConcurrentLimit);
+	}
+	if (activeRuns.length >= capacity) {
+		throw new QueueFullError(capacity);
+	}
+}
+
+export type PersistResult = "persisted" | "duplicate" | "failed";
+
+/** Appends to the durable log, distinguishing a replayed duplicate from a real failure. */
+export async function persistRunEvent(
+	store: Pick<PlatformStore, "appendRunEvent">,
+	event: WikiRunEvent,
+): Promise<PersistResult> {
+	try {
+		await store.appendRunEvent(event);
+		return "persisted";
+	} catch (error) {
+		return isDuplicateEventError(error) ? "duplicate" : "failed";
+	}
+}
+
+/** SQLite reports `UNIQUE constraint failed`; PostgreSQL will report code 23505. */
+function isDuplicateEventError(error: unknown): boolean {
+	if (!(error instanceof Error)) {
+		return false;
+	}
+	if (/UNIQUE constraint/i.test(error.message)) {
+		return true;
+	}
+	const cause = error.cause;
+	return (
+		typeof cause === "object" && cause !== null && "code" in cause && (cause as { code?: unknown }).code === "23505"
+	);
 }
 
 /** Reassembles the assistant's visible answer from the persisted deltas. */

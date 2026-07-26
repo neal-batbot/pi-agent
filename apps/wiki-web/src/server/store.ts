@@ -22,6 +22,23 @@ export interface MessageRecord {
 /** Seven-day recovery window before a soft-deleted session is purged. */
 export const DELETION_RECOVERY_DAYS = 7;
 
+export interface UserQuota {
+	readonly dailyTokenLimit: number;
+	readonly dailyCostLimitUsd: number;
+	readonly concurrentTurnLimit: number;
+}
+
+/**
+ * Platform defaults, applied when a user has no `user_quotas` row. Token and
+ * cost ceilings match the schema defaults; the concurrent limit is two so a
+ * user can ask in a second session while a long first answer finishes.
+ */
+export const DEFAULT_USER_QUOTA: UserQuota = {
+	dailyTokenLimit: 200_000,
+	dailyCostLimitUsd: 2,
+	concurrentTurnLimit: 2,
+};
+
 /**
  * All reads and writes for Knowledge Sessions and runs.
  *
@@ -247,6 +264,15 @@ export class PlatformStore {
 		);
 	}
 
+	/**
+	 * Runs the previous process left mid-flight. Only meaningful at boot: while the
+	 * server is up, every queued/running row has a live runtime behind it.
+	 */
+	async listInterruptedRuns(): Promise<{ id: string; sessionId: string }[]> {
+		const rows = await this.db.query("SELECT id, session_id FROM runs WHERE status IN ('queued', 'running')", []);
+		return rows.map((row) => ({ id: String(row.id), sessionId: String(row.session_id) }));
+	}
+
 	async findRun(
 		userId: string,
 		runId: string,
@@ -274,15 +300,46 @@ export class PlatformStore {
 			"SELECT payload_json FROM run_events WHERE run_id = $1 AND seq > $2 ORDER BY seq",
 			[runId, afterSeq],
 		);
-		return rows
-			.map((row) => {
-				try {
-					return JSON.parse(String(row.payload_json)) as unknown;
-				} catch {
-					return undefined;
-				}
-			})
-			.filter(isWikiRunEvent);
+		return rows.map((row) => parseEventPayload(row.payload_json)).filter(isWikiRunEvent);
+	}
+
+	/**
+	 * Events for a batch of runs in one query. This is the read behind a session
+	 * transcript, which previously issued one full-log query per assistant message.
+	 */
+	async listRunEventsForRuns(runIds: readonly string[]): Promise<Map<string, WikiRunEvent[]>> {
+		const byRun = new Map<string, WikiRunEvent[]>();
+		if (runIds.length === 0) {
+			return byRun;
+		}
+		const placeholders = runIds.map((_, index) => `$${index + 1}`).join(", ");
+		const rows = await this.db.query(
+			`SELECT run_id, payload_json FROM run_events WHERE run_id IN (${placeholders}) ORDER BY run_id, seq`,
+			[...runIds],
+		);
+		for (const row of rows) {
+			const event = parseEventPayload(row.payload_json);
+			if (!isWikiRunEvent(event)) {
+				continue;
+			}
+			const runId = String(row.run_id);
+			const list = byRun.get(runId);
+			if (list) {
+				list.push(event);
+			} else {
+				byRun.set(runId, [event]);
+			}
+		}
+		return byRun;
+	}
+
+	/**
+	 * Drops the delta rows of a finished run. Once the assembled answer lives on
+	 * its message, the deltas are a second copy that only grows the table; the
+	 * tool events stay because the transcript renders the investigation from them.
+	 */
+	async compactRunEvents(runId: string): Promise<number> {
+		return this.db.execute("DELETE FROM run_events WHERE run_id = $1 AND event_type = 'text_delta'", [runId]);
 	}
 
 	/** Next free sequence number, so a late error event does not collide. */
@@ -290,6 +347,44 @@ export class PlatformStore {
 		const row = await this.db.queryOne("SELECT MAX(seq) AS highest FROM run_events WHERE run_id = $1", [runId]);
 		const highest = row?.highest;
 		return typeof highest === "number" ? highest + 1 : 0;
+	}
+
+	// -- quotas -----------------------------------------------------------------
+
+	/**
+	 * The user's spending limits. The `user_quotas` row is the override channel for
+	 * operators; most users have no row and get the platform defaults.
+	 */
+	async getUserQuota(userId: string): Promise<UserQuota> {
+		const row = await this.db.queryOne(
+			"SELECT daily_token_limit, daily_cost_limit_usd, concurrent_turn_limit FROM user_quotas WHERE user_id = $1",
+			[userId],
+		);
+		if (!row) {
+			return DEFAULT_USER_QUOTA;
+		}
+		return {
+			dailyTokenLimit: Number(row.daily_token_limit),
+			dailyCostLimitUsd: Number(row.daily_cost_limit_usd),
+			concurrentTurnLimit: Number(row.concurrent_turn_limit),
+		};
+	}
+
+	/**
+	 * Tokens and cost this user has consumed since `sinceIso`, summed from finished
+	 * and in-flight runs. Usage lands on `runs` at finish, so a turn in progress
+	 * counts zero until it completes — the quota is a daily budget, not a hard
+	 * mid-turn cut-off.
+	 */
+	async getUserUsageSince(userId: string, sinceIso: string): Promise<{ tokens: number; costUsd: number }> {
+		const row = await this.db.queryOne(
+			`SELECT COALESCE(SUM(COALESCE(r.input_tokens, 0) + COALESCE(r.output_tokens, 0)), 0) AS tokens,
+			        COALESCE(SUM(COALESCE(r.cost_usd, 0)), 0) AS cost
+			 FROM runs r JOIN sessions s ON s.id = r.session_id
+			 WHERE s.user_id = $1 AND s.knowledge_space_id = $2 AND r.queued_at >= $3`,
+			[userId, this.knowledgeSpaceId, sinceIso],
+		);
+		return { tokens: Number(row?.tokens ?? 0), costUsd: Number(row?.cost ?? 0) };
 	}
 
 	// -- feedback ---------------------------------------------------------------
@@ -307,6 +402,14 @@ export class PlatformStore {
 				[newId(), runId, userId, rating, comment, nowIso()],
 			);
 		});
+	}
+}
+
+function parseEventPayload(payload: unknown): unknown {
+	try {
+		return JSON.parse(String(payload)) as unknown;
+	} catch {
+		return undefined;
 	}
 }
 

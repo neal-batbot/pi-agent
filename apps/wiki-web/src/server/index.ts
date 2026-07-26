@@ -9,7 +9,10 @@ import { AgentHost } from "./agent-host.js";
 import { authenticate } from "./auth.js";
 import { loadConfig, type PlatformConfig } from "./config.js";
 import { createRequestContext, notFound, sendError } from "./http.js";
+import { logEvent } from "./log.js";
+import { createDefaultRateLimits } from "./rate-limit.js";
 import { allRoutes, type RouteDeps } from "./routes.js";
+import { reconcileInterruptedRuns } from "./run-reconciler.js";
 import { RunEventBus } from "./sse.js";
 import { serveStatic } from "./static-assets.js";
 import { PlatformStore } from "./store.js";
@@ -31,6 +34,14 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 	await wikiIndex.rebuildFrom(wikiStore);
 
 	const store = new PlatformStore(database, config.knowledgeSpaceId);
+
+	// Before accepting connections: close out runs a previous process left
+	// mid-flight, so no SSE client waits forever on a run_end that will never come.
+	const reconciled = await reconcileInterruptedRuns(store);
+	if (reconciled > 0) {
+		logEvent("runs_reconciled", { count: reconciled });
+	}
+
 	const bus = new RunEventBus();
 	const gateway = createModelGateway(modelGatewayFromEnv());
 
@@ -53,6 +64,7 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		wikiIndex,
 		corpusRevision,
 		knowledgeSpaceId: config.knowledgeSpaceId,
+		limits: createDefaultRateLimits(),
 	};
 	const routes = allRoutes(deps);
 
@@ -97,7 +109,8 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 			`wiki-platform listening on http://${config.host}:${config.port}\n` +
 				`  corpus revision: ${corpusRevision}\n` +
 				`  domain pack:     ${PACK_ID}@${PACK_VERSION}\n` +
-				`  wiki:            ${seed.repositoryPath} (${seed.pages} pages, ${seed.created ? "seeded" : "existing"})\n`,
+				`  wiki:            ${seed.repositoryPath} (${seed.pages} pages, ${seed.created ? "seeded" : "existing"})\n` +
+				(reconciled > 0 ? `  reconciled:      ${reconciled} interrupted run(s) from a previous process\n` : ""),
 		);
 	});
 

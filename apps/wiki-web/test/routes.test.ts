@@ -5,8 +5,9 @@ import type { SqliteDriver } from "@wiki-platform/db";
 import { seedWikiRepository } from "@wiki-platform/pack-mcu-dsp";
 import { GitWikiStore, WikiIndex } from "@wiki-platform/pages";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type AgentRunner, QueueFullError, SessionBusyError } from "../src/server/agent-host.js";
+import { type AgentRunner, QueueFullError, SessionBusyError, UserBusyError } from "../src/server/agent-host.js";
 import { HttpError } from "../src/server/http.js";
+import { RateLimiter } from "../src/server/rate-limit.js";
 import { allRoutes, type RouteDeps } from "../src/server/routes.js";
 import { RunEventBus } from "../src/server/sse.js";
 import type { PlatformStore } from "../src/server/store.js";
@@ -31,6 +32,7 @@ function stubHost(overrides: Partial<AgentRunner> = {}): AgentRunner {
 	return {
 		runningCount: 0,
 		capacity: 6,
+		metrics: { startedTotal: 0, finishedTotal: 0, failedTotal: 0 },
 		admit: () => undefined,
 		run: async (input: { runId: string; sessionId: string; prompt: string }) => {
 			started.push(input);
@@ -89,7 +91,7 @@ describe("health", () => {
 			ok: true,
 			corpusRevision: CORPUS_REVISION,
 			domainPack: { id: "novosense-mcu-dsp" },
-			runtime: { capacity: 6 },
+			runtime: { capacity: 6, runs: { startedTotal: 0, finishedTotal: 0, failedTotal: 0 } },
 		});
 	});
 });
@@ -109,6 +111,77 @@ describe("sessions", () => {
 
 		const response = await dispatch({ path: `/api/sessions/${session.id}` });
 		expect(response.json<{ messages: { content: string }[] }>().messages[0].content).toBe("问题一");
+	});
+
+	it("restores the tool trace on its assistant message", async () => {
+		const session = await seedSession(store);
+		const userMessageId = await store.appendMessage(session.id, "user", "查 ADC");
+		const runId = await store.createRun({
+			sessionId: session.id,
+			userMessageId,
+			corpusRevision: CORPUS_REVISION,
+			packVersion: "0.1.0",
+		});
+		await store.appendRunEvent({
+			type: "tool_start",
+			runId,
+			seq: 0,
+			toolCallId: "call-1",
+			tool: "bash",
+			argsSummary: 'command="rg ADC /corpus"',
+			displayInput: "rg ADC /corpus",
+			at: "2026-07-25T00:00:00.000Z",
+		});
+		await store.appendRunEvent({
+			type: "tool_end",
+			runId,
+			seq: 1,
+			toolCallId: "call-1",
+			tool: "bash",
+			ok: true,
+			durationMs: 0,
+			truncated: false,
+			outputPreview: "/corpus/manual.md:42:ADC",
+			outputTruncated: false,
+			at: "2026-07-25T00:00:01.000Z",
+		});
+		await store.appendMessage(session.id, "assistant", "找到了。", runId);
+
+		const response = await dispatch({ path: `/api/sessions/${session.id}` });
+		const assistant = response
+			.json<{ messages: { role: string; toolEvents?: { type: string }[] }[] }>()
+			.messages.find((message) => message.role === "assistant");
+		expect(assistant?.toolEvents?.map((event) => event.type)).toEqual(["tool_start", "tool_end"]);
+	});
+
+	it("attributes tool events to the right message when several runs share a session", async () => {
+		const session = await seedSession(store);
+		for (const [index, tool] of (["bash", "read"] as const).entries()) {
+			const userMessageId = await store.appendMessage(session.id, "user", `问题 ${index}`);
+			const runId = await store.createRun({
+				sessionId: session.id,
+				userMessageId,
+				corpusRevision: CORPUS_REVISION,
+				packVersion: "0.1.0",
+			});
+			await store.appendRunEvent({
+				type: "tool_start",
+				runId,
+				seq: 0,
+				toolCallId: `call-${index}`,
+				tool,
+				argsSummary: "",
+				displayInput: "",
+				at: "2026-07-25T00:00:00.000Z",
+			});
+			await store.appendMessage(session.id, "assistant", `回答 ${index}`, runId);
+		}
+
+		const response = await dispatch({ path: `/api/sessions/${session.id}` });
+		const assistants = response
+			.json<{ messages: { role: string; toolEvents?: { tool: string }[] }[] }>()
+			.messages.filter((message) => message.role === "assistant");
+		expect(assistants.map((message) => message.toolEvents?.map((event) => event.tool))).toEqual([["bash"], ["read"]]);
 	});
 
 	it("404s another user's session rather than revealing that it exists", async () => {
@@ -185,6 +258,65 @@ describe("posting a message", () => {
 			dispatch({ path: `/api/sessions/${session.id}/messages`, method: "POST", body: { content: "hi" } }),
 		).rejects.toMatchObject({ status: 503 });
 	});
+
+	it("returns 429 when the user is at their own concurrent-turn limit", async () => {
+		deps = {
+			...deps,
+			host: stubHost({
+				admit: () => {
+					throw new UserBusyError(2);
+				},
+			}),
+		};
+		const session = await seedSession(store);
+		await expect(
+			dispatch({ path: `/api/sessions/${session.id}/messages`, method: "POST", body: { content: "hi" } }),
+		).rejects.toMatchObject({ status: 429, code: "USER_BUSY" });
+	});
+
+	it("rate limits message posting per user", async () => {
+		const at = 0;
+		deps = {
+			...deps,
+			limits: {
+				messages: new RateLimiter({ capacity: 1, refillPerSecond: 0.01 }, () => at),
+				sessions: new RateLimiter({ capacity: 100, refillPerSecond: 1 }, () => at),
+			},
+		};
+		const session = await seedSession(store);
+		const first = await dispatch({
+			path: `/api/sessions/${session.id}/messages`,
+			method: "POST",
+			body: { content: "第一问" },
+		});
+		expect(first.status).toBe(202);
+
+		await expect(
+			dispatch({ path: `/api/sessions/${session.id}/messages`, method: "POST", body: { content: "第二问" } }),
+		).rejects.toMatchObject({ status: 429, code: "RATE_LIMITED" });
+	});
+
+	it("refuses a user whose daily token quota is spent", async () => {
+		const session = await seedSession(store);
+		const messageId = await store.appendMessage(session.id, "user", "昨天的问题");
+		const spentRun = await store.createRun({
+			sessionId: session.id,
+			userMessageId: messageId,
+			corpusRevision: CORPUS_REVISION,
+			packVersion: "0.1.0",
+		});
+		await store.finishRun(spentRun, "completed", {
+			inputTokens: 150_000,
+			outputTokens: 60_000,
+			costUsd: 0.5,
+			toolCalls: 3,
+			durationMs: 1000,
+		});
+
+		await expect(
+			dispatch({ path: `/api/sessions/${session.id}/messages`, method: "POST", body: { content: "再问一个" } }),
+		).rejects.toMatchObject({ status: 429, code: "QUOTA_EXCEEDED" });
+	});
 });
 
 describe("runs", () => {
@@ -213,6 +345,25 @@ describe("runs", () => {
 
 		const response = await dispatch({ path: `/api/runs/${runId}/events` });
 		expect(response.sseFrames.map((frame) => frame.event)).toEqual(["text_delta", "run_end"]);
+		expect(response.ended).toBe(true);
+	});
+
+	it("closes the stream for a terminal run whose log never got a run_end", async () => {
+		const session = await seedSession(store);
+		const runId = await runFor(session.id);
+		await store.appendRunEvent({ type: "text_delta", runId, seq: 0, delta: "部分", at: "2026-07-25T00:00:00.000Z" });
+		// A crash left the run finished in the runs table but without a terminal
+		// event; the stream must not hang waiting for one.
+		await store.finishRun(runId, "error", {
+			inputTokens: 0,
+			outputTokens: 0,
+			costUsd: 0,
+			toolCalls: 0,
+			durationMs: 0,
+		});
+
+		const response = await dispatch({ path: `/api/runs/${runId}/events` });
+		expect(response.sseFrames.map((frame) => frame.event)).toEqual(["text_delta"]);
 		expect(response.ended).toBe(true);
 	});
 
