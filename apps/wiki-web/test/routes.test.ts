@@ -75,6 +75,11 @@ beforeEach(async () => {
 		wikiIndex,
 		corpusRevision: CORPUS_REVISION,
 		knowledgeSpaceId: SPACE_ID,
+		models: [
+			{ id: "model-flash", label: "Flash" },
+			{ id: "model-pro", label: "Pro" },
+		],
+		authMode: "anonymous",
 	};
 });
 
@@ -407,6 +412,40 @@ describe("runs", () => {
 		await expect(
 			dispatch({ path: `/api/runs/${runId}/feedback`, method: "POST", body: { rating: "amazing" } }),
 		).rejects.toBeInstanceOf(HttpError);
+	});
+});
+
+describe("settings", () => {
+	it("returns the model menu, quota and today's usage", async () => {
+		const response = await dispatch({ path: "/api/settings" });
+		expect(response.status).toBe(200);
+		expect(response.json()).toMatchObject({
+			account: { userId: USER_ID, authMode: "anonymous" },
+			models: { selected: "model-flash", defaultId: "model-flash" },
+			quota: { dailyTokenLimit: 200_000 },
+			usageToday: { tokens: 0, costUsd: 0 },
+		});
+	});
+
+	it("saves a model choice and applies it to the next run", async () => {
+		const saved = await dispatch({ path: "/api/settings", method: "PUT", body: { modelId: "model-pro" } });
+		expect(saved.json()).toMatchObject({ models: { selected: "model-pro" } });
+
+		const session = await seedSession(store);
+		await dispatch({ path: `/api/sessions/${session.id}/messages`, method: "POST", body: { content: "问题" } });
+		expect(started[0]).toMatchObject({ modelId: "model-pro" });
+	});
+
+	it("rejects a model that is not on the menu", async () => {
+		await expect(
+			dispatch({ path: "/api/settings", method: "PUT", body: { modelId: "gpt-99" } }),
+		).rejects.toMatchObject({ status: 400 });
+	});
+
+	it("falls back to the default when a saved model leaves the menu", async () => {
+		await store.saveUserSettings(USER_ID, { modelId: "retired-model" });
+		const response = await dispatch({ path: "/api/settings" });
+		expect(response.json()).toMatchObject({ models: { selected: "model-flash" } });
 	});
 });
 

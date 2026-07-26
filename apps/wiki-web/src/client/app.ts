@@ -2,6 +2,7 @@ import { html, LitElement, nothing, type TemplateResult } from "lit";
 import { state } from "lit/decorators.js";
 import { type HealthView, PlatformApi, type SessionSummary } from "./api.js";
 import "./components/chat-view.js";
+import "./components/settings-view.js";
 import "./components/wiki-browser.js";
 import {
 	appendLocalUserMessage,
@@ -12,9 +13,18 @@ import {
 } from "./run-state.js";
 import { presentSessions, relativeSessionTime } from "./session-presentation.js";
 import { RunStream } from "./sse-client.js";
-import { chatStyles, shellStyles, themeStyles, wikiStyles, workbenchStyles } from "./styles.js";
+import { chatStyles, settingsStyles, shellStyles, themeStyles, wikiStyles, workbenchStyles } from "./styles.js";
 
-type Workspace = "chat" | "wiki";
+type Workspace = "chat" | "wiki" | "settings";
+
+const WORKSPACE_LABELS: Record<Workspace, string> = {
+	chat: "问答工作台",
+	wiki: "知识库",
+	settings: "设置",
+};
+
+/** The compact topbar cycles workspaces in this order. */
+const WORKSPACE_CYCLE: readonly Workspace[] = ["chat", "wiki", "settings"];
 
 const NAVIGATOR_WIDTH_KEY = "wiki.navigatorWidth";
 const NAVIGATOR_WIDTH_DEFAULT = 320;
@@ -32,6 +42,11 @@ function readStoredNavigatorWidth(): number {
 	} catch {
 		return NAVIGATOR_WIDTH_DEFAULT;
 	}
+}
+
+function nextWorkspace(current: Workspace): Workspace {
+	const index = WORKSPACE_CYCLE.indexOf(current);
+	return WORKSPACE_CYCLE[(index + 1) % WORKSPACE_CYCLE.length];
 }
 
 function persistNavigatorWidth(width?: number): void {
@@ -139,17 +154,27 @@ export class WikiApp extends LitElement {
 				<button type="button" class="compact-menu" aria-label="打开导航" @click=${() => {
 					this.navigatorOpen = true;
 				}}>会话</button>
-				<span>${this.workspace === "chat" ? "问答工作台" : "知识库"}</span>
-				<button type="button" class="compact-workspace" @click=${() => this.switchTo(this.workspace === "chat" ? "wiki" : "chat")}
-					>${this.workspace === "chat" ? "知识库" : "问答"}</button
+				<span>${WORKSPACE_LABELS[this.workspace]}</span>
+				<button type="button" class="compact-workspace" @click=${() => this.switchTo(nextWorkspace(this.workspace))}
+					>${WORKSPACE_LABELS[nextWorkspace(this.workspace)]}</button
 				>
 			</header>
 			${this.notice ? html`<div class="banner error app-notice" role="alert">${this.notice}</div>` : nothing}
-			<div class="workspace ${this.workspace === "wiki" ? "wiki-workspace" : "chat-workspace"}">
+			<div class="workspace ${this.workspace}-workspace">
 				${this.renderRail()}
-				${this.workspace === "chat" ? html`${this.renderSessionNavigator()}${this.renderChat()}` : html`<wiki-browser .api=${this.api}></wiki-browser>`}
+				${this.renderWorkspace()}
 			</div>
 		`;
+	}
+
+	private renderWorkspace(): TemplateResult {
+		if (this.workspace === "wiki") {
+			return html`<wiki-browser .api=${this.api}></wiki-browser>`;
+		}
+		if (this.workspace === "settings") {
+			return html`<wiki-settings .api=${this.api} .health=${this.health} .onBack=${() => this.switchTo("chat")}></wiki-settings>`;
+		}
+		return html`${this.renderSessionNavigator()}${this.renderChat()}`;
 	}
 
 	private renderTopbar(): TemplateResult {
@@ -169,7 +194,7 @@ export class WikiApp extends LitElement {
 				</button>
 				<div class="top-brand"><span class="rail-mark">N</span><span>NOVOSENSE</span></div>
 				<span class="top-crumb" aria-hidden="true">/</span>
-				<span class="top-context">${this.workspace === "chat" ? "问答工作台" : "知识库"}</span>
+				<span class="top-context">${WORKSPACE_LABELS[this.workspace]}</span>
 				<span class="top-spacer"></span>
 				<button
 					type="button"
@@ -204,6 +229,9 @@ export class WikiApp extends LitElement {
 						${this.health && this.health.wiki.sections > 0 ? html`<small class="rail-count">${this.health.wiki.sections}</small>` : nothing}
 					</button>
 				</nav>
+				<button type="button" class="rail-settings" aria-current=${this.workspace === "settings" ? "page" : nothing} @click=${() => this.switchTo("settings")}>
+					<span aria-hidden="true">⚙</span>设置
+				</button>
 				${
 					this.health
 						? html`<div class="rail-status"><span class="status-dot" aria-hidden="true"></span><span>语料已连接</span><small>${this.health.runtime.runningAgents}/${this.health.runtime.capacity} Agent</small></div>`
@@ -446,7 +474,7 @@ function injectStyles(): void {
 	}
 	stylesInjected = true;
 	const element = document.createElement("style");
-	element.textContent = [themeStyles, shellStyles, workbenchStyles, chatStyles, wikiStyles]
+	element.textContent = [themeStyles, shellStyles, workbenchStyles, chatStyles, wikiStyles, settingsStyles]
 		.map((sheet) => sheet.cssText)
 		.join("\n");
 	document.head.append(element);

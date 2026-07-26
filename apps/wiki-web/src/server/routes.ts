@@ -26,8 +26,20 @@ export interface RouteDeps {
 	readonly wikiIndex: WikiIndex;
 	readonly corpusRevision: string;
 	readonly knowledgeSpaceId: string;
+	/** Models a user may choose between, platform default first. */
+	readonly models: readonly { id: string; label: string }[];
+	readonly authMode: "anonymous" | "barbot";
 	/** Per-user write-path limits. Absent means unlimited, which only tests use. */
 	readonly limits?: { readonly messages: RateLimiter; readonly sessions: RateLimiter };
+}
+
+/** The user's saved model, downgraded to the default if the menu changed. */
+function resolveModelId(deps: RouteDeps, saved: string | undefined): string {
+	const fallback = deps.models[0]?.id ?? "";
+	if (!saved) {
+		return fallback;
+	}
+	return deps.models.some((model) => model.id === saved) ? saved : fallback;
 }
 
 function enforceRateLimit(limiter: RateLimiter | undefined, userId: string, what: string): void {
@@ -179,6 +191,9 @@ async function postMessage(
 		throw error;
 	}
 
+	const settings = await deps.store.getUserSettings(userId);
+	const modelId = resolveModelId(deps, settings.modelId);
+
 	const userMessageId = await deps.store.appendMessage(sessionId, "user", prompt);
 	const runId = await deps.store.createRun({
 		sessionId,
@@ -191,7 +206,7 @@ async function postMessage(
 	// what keeps a 120-second answer from being a 120-second HTTP request. The
 	// host handles run failures itself; this catch only sees a crash in that
 	// handling, which must be visible in the log rather than swallowed.
-	void deps.host.run({ runId, sessionId, userId, userMessageId, prompt }).catch((error) => {
+	void deps.host.run({ runId, sessionId, userId, userMessageId, prompt, modelId }).catch((error) => {
 		logEvent("run_crashed", { runId, sessionId, message: error instanceof Error ? error.message : String(error) });
 	});
 
@@ -274,6 +289,53 @@ async function streamRunEvents(
 	context.response.on("close", unsubscribe);
 }
 
+// -- settings -----------------------------------------------------------------
+
+export function settingsRoutes(deps: RouteDeps) {
+	return async (context: ApiRequestContext): Promise<boolean> => {
+		if (context.segments.join("/") !== "api/settings") {
+			return false;
+		}
+		const userId = requireUser(context);
+
+		if (context.method === "GET") {
+			sendJson(context.response, 200, await settingsView(deps, userId));
+			return true;
+		}
+
+		if (context.method === "PUT") {
+			const body = await readJson(context.request);
+			const modelId = requireString(body, "modelId", 200);
+			if (!deps.models.some((model) => model.id === modelId)) {
+				throw badRequest(`"${modelId}" 不在可选模型列表里`);
+			}
+			await deps.store.saveUserSettings(userId, { modelId });
+			sendJson(context.response, 200, await settingsView(deps, userId));
+			return true;
+		}
+
+		return false;
+	};
+}
+
+async function settingsView(deps: RouteDeps, userId: string) {
+	const [settings, quota, usage] = await Promise.all([
+		deps.store.getUserSettings(userId),
+		deps.store.getUserQuota(userId),
+		deps.store.getUserUsageSince(userId, startOfUtcDayIso()),
+	]);
+	return {
+		account: { userId, authMode: deps.authMode },
+		models: {
+			available: deps.models,
+			selected: resolveModelId(deps, settings.modelId),
+			defaultId: deps.models[0]?.id ?? "",
+		},
+		quota,
+		usageToday: usage,
+	};
+}
+
 // -- wiki ---------------------------------------------------------------------
 
 export function wikiRoutes(deps: RouteDeps) {
@@ -311,5 +373,5 @@ export function wikiRoutes(deps: RouteDeps) {
 }
 
 export function allRoutes(deps: RouteDeps) {
-	return [healthRoute(deps), sessionRoutes(deps), runRoutes(deps), wikiRoutes(deps)];
+	return [healthRoute(deps), sessionRoutes(deps), runRoutes(deps), settingsRoutes(deps), wikiRoutes(deps)];
 }

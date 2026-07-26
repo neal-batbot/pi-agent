@@ -39,6 +39,8 @@ export interface RunInput {
 	/** The stored message carrying this prompt, excluded from injected history. */
 	readonly userMessageId: string;
 	readonly prompt: string;
+	/** The user's selected model; the gateway default when absent. */
+	readonly modelId?: string;
 }
 
 /**
@@ -151,6 +153,7 @@ export class AgentHost implements AgentRunner {
 			wikiStore: this.options.wikiStore,
 			wikiIndex: this.options.wikiIndex,
 			gateway: this.options.gateway,
+			modelId: input.modelId,
 			onEvent: (event) => {
 				void this.persistAndPublish(event);
 			},
@@ -168,7 +171,12 @@ export class AgentHost implements AgentRunner {
 			await runtime.start();
 			await store.markRunStarted(input.runId);
 			this.stats = { ...this.stats, startedTotal: this.stats.startedTotal + 1 };
-			logEvent("run_started", { runId: input.runId, sessionId: input.sessionId, userId: input.userId });
+			logEvent("run_started", {
+				runId: input.runId,
+				sessionId: input.sessionId,
+				userId: input.userId,
+				modelId: input.modelId ?? "default",
+			});
 			const result = await runtime.prompt(input.runId, composePromptWithHistory(history, input.prompt));
 
 			if (this.persistFailures.has(input.runId)) {

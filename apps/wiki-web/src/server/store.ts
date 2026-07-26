@@ -387,6 +387,21 @@ export class PlatformStore {
 		return { tokens: Number(row?.tokens ?? 0), costUsd: Number(row?.cost ?? 0) };
 	}
 
+	// -- user settings ----------------------------------------------------------
+
+	async getUserSettings(userId: string): Promise<{ modelId?: string }> {
+		const row = await this.db.queryOne("SELECT model_id FROM user_settings WHERE user_id = $1", [userId]);
+		return { modelId: row?.model_id ? String(row.model_id) : undefined };
+	}
+
+	async saveUserSettings(userId: string, settings: { modelId?: string }): Promise<void> {
+		await this.db.execute(
+			`INSERT INTO user_settings (user_id, model_id, updated_at) VALUES ($1, $2, $3)
+			 ON CONFLICT (user_id) DO UPDATE SET model_id = $2, updated_at = $3`,
+			[userId, settings.modelId ?? null, nowIso()],
+		);
+	}
+
 	// -- feedback ---------------------------------------------------------------
 
 	async recordFeedback(

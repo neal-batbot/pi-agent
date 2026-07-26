@@ -310,12 +310,29 @@ export const workbenchStyles = css`
 		box-shadow: 0 1px 0 oklch(1 0 0 / 0.025) inset;
 	}
 
+	.rail-settings {
+		display: flex;
+		gap: 9px;
+		align-items: center;
+		width: 100%;
+		margin-top: auto;
+		padding: 8px 9px;
+		text-align: left;
+		border-color: transparent;
+	}
+
+	.rail-settings[aria-current="page"] {
+		color: var(--brand);
+		background: var(--bg-active);
+		border-color: color-mix(in oklch, var(--brand-dim) 84%, var(--border));
+	}
+
 	.rail-status {
 		display: grid;
 		grid-template-columns: auto 1fr;
 		gap: 3px 7px;
 		align-items: center;
-		margin-top: auto;
+		margin-top: 8px;
 		padding: 10px 7px 2px;
 		color: var(--text-faint);
 		font-size: 10px;
@@ -615,12 +632,16 @@ export const workbenchStyles = css`
 		}
 
 		wiki-app[data-rail-collapsed] .wiki-workspace,
-		wiki-app[data-focus-mode] .wiki-workspace {
+		wiki-app[data-focus-mode] .wiki-workspace,
+		wiki-app[data-rail-collapsed] .settings-workspace,
+		wiki-app[data-focus-mode] .settings-workspace {
 			grid-template-columns: minmax(0, 1fr);
 		}
 
 		wiki-app[data-rail-collapsed] wiki-browser,
-		wiki-app[data-focus-mode] wiki-browser {
+		wiki-app[data-focus-mode] wiki-browser,
+		wiki-app[data-rail-collapsed] wiki-settings,
+		wiki-app[data-focus-mode] wiki-settings {
 			grid-column: 1;
 		}
 
@@ -1634,6 +1655,237 @@ export const wikiStyles = css`
 		wiki-browser .wiki-nav-close,
 		wiki-browser .wiki-nav-open {
 			display: inline-flex;
+		}
+	}
+`;
+
+export const settingsStyles = css`
+	wiki-settings {
+		display: grid;
+		grid-column: 2 / -1;
+		min-width: 0;
+		min-height: 0;
+		height: 100%;
+	}
+
+	.settings-panel {
+		display: grid;
+		grid-template-columns: 216px minmax(0, 1fr);
+		min-width: 0;
+		min-height: 0;
+		overflow: hidden;
+		background: oklch(0.17 0.009 72);
+		border: 1px solid var(--border);
+		border-radius: var(--radius-panel);
+		box-shadow: var(--shadow-panel);
+	}
+
+	.settings-nav {
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		padding: 12px 10px;
+		overflow-y: auto;
+		background: oklch(0.155 0.009 72);
+		border-right: 1px solid color-mix(in oklch, var(--border) 76%, transparent);
+	}
+
+	.settings-back {
+		display: flex;
+		gap: 8px;
+		align-items: center;
+		margin-bottom: 14px;
+		padding: 7px 9px;
+		color: var(--text-faint);
+		text-align: left;
+		border-color: transparent;
+	}
+
+	.settings-group-label {
+		margin: 10px 0 3px;
+		padding: 0 9px;
+		color: var(--text-faint);
+		font-size: 10px;
+		font-weight: 700;
+		letter-spacing: 0.1em;
+		text-transform: uppercase;
+	}
+
+	.settings-nav-item {
+		width: 100%;
+		padding: 7px 9px;
+		text-align: left;
+		border-color: transparent;
+	}
+
+	.settings-nav-item[aria-current="page"] {
+		color: var(--text);
+		background: var(--bg-active);
+		border-color: color-mix(in oklch, var(--brand-dim) 84%, var(--border));
+	}
+
+	.settings-content {
+		min-width: 0;
+		padding: clamp(22px, 3vw, 36px) clamp(18px, 3vw, 40px) 44px;
+		overflow-y: auto;
+	}
+
+	.settings-content > h1 {
+		margin: 0 0 18px;
+		color: var(--text);
+		font-size: 20px;
+		font-weight: 650;
+		letter-spacing: -0.015em;
+	}
+
+	.settings-content > .setting-card,
+	.settings-content > .settings-section-label,
+	.settings-content > .banner,
+	.settings-content > .empty {
+		max-width: 640px;
+	}
+
+	.settings-section-label {
+		margin: 22px 0 8px;
+		color: var(--text-dim);
+		font-size: 12px;
+		font-weight: 650;
+	}
+
+	.settings-section-label:first-of-type {
+		margin-top: 0;
+	}
+
+	.setting-card {
+		background: color-mix(in oklch, var(--bg-inset) 68%, transparent);
+		border: 1px solid var(--border);
+		border-radius: 12px;
+	}
+
+	.setting-card + .setting-card {
+		margin-top: 14px;
+	}
+
+	.setting-row {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 18px;
+		align-items: center;
+		padding: 13px 16px;
+	}
+
+	.setting-row + .setting-row {
+		border-top: 1px solid color-mix(in oklch, var(--border) 72%, transparent);
+	}
+
+	.setting-text {
+		display: flex;
+		flex-direction: column;
+		gap: 3px;
+		min-width: 0;
+	}
+
+	.setting-title {
+		color: var(--text);
+		font-size: 13.5px;
+		font-weight: 600;
+	}
+
+	.setting-desc {
+		color: var(--text-faint);
+		font-size: 12px;
+		line-height: 1.55;
+	}
+
+	.setting-saved {
+		margin-left: 6px;
+		color: var(--brand);
+	}
+
+	.setting-fact {
+		max-width: 300px;
+		overflow: hidden;
+		color: var(--text-dim);
+		font-size: 12px;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+
+	.setting-select {
+		min-height: 32px;
+		padding: 5px 10px;
+		color: var(--text);
+		font: inherit;
+		font-size: 13px;
+		background: var(--bg-raised);
+		border: 1px solid var(--border);
+		border-radius: 8px;
+	}
+
+	.setting-select:focus-visible {
+		outline: 2px solid var(--brand);
+		outline-offset: 2px;
+	}
+
+	.meter-row .usage-track {
+		margin-top: 8px;
+	}
+
+	.usage-track {
+		height: 5px;
+		max-width: 380px;
+		overflow: hidden;
+		background: var(--bg-inset);
+		border-radius: 999px;
+	}
+
+	.usage-fill {
+		height: 100%;
+		background: var(--brand);
+		border-radius: 999px;
+		transition: width 300ms cubic-bezier(0.16, 1, 0.3, 1);
+	}
+
+	.usage-fill.warm {
+		background: var(--warn);
+	}
+
+	.usage-fill.hot {
+		background: var(--danger);
+	}
+
+	@media (max-width: 900px) {
+		wiki-settings {
+			grid-column: 1;
+		}
+
+		.settings-panel {
+			grid-template-columns: minmax(0, 1fr);
+			grid-template-rows: auto minmax(0, 1fr);
+		}
+
+		.settings-nav {
+			flex-direction: row;
+			flex-wrap: wrap;
+			align-items: center;
+			border-right: 0;
+			border-bottom: 1px solid color-mix(in oklch, var(--border) 76%, transparent);
+		}
+
+		.settings-back {
+			margin-bottom: 0;
+		}
+
+		.settings-group-label {
+			display: none;
+		}
+
+		.settings-nav-item {
+			width: auto;
+		}
+
+		.setting-row {
+			grid-template-columns: minmax(0, 1fr);
 		}
 	}
 `;

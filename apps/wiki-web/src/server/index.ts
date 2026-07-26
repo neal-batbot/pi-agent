@@ -64,6 +64,8 @@ export async function bootstrap(config: PlatformConfig = loadConfig()) {
 		wikiIndex,
 		corpusRevision,
 		knowledgeSpaceId: config.knowledgeSpaceId,
+		models: gateway.models,
+		authMode: config.auth.mode,
 		limits: createDefaultRateLimits(),
 	};
 	const routes = allRoutes(deps);

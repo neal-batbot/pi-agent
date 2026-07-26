@@ -10,9 +10,14 @@ export interface ModelGatewayConfig {
 	readonly baseUrl: string;
 	/** Provider API flavour, e.g. "anthropic-messages" or "openai-completions". */
 	readonly api: string;
-	/** The platform's single model id. Ordinary users cannot change it. */
+	/** The default model id, used when a user has not chosen one. */
 	readonly modelId: string;
 	readonly modelLabel: string;
+	/**
+	 * Additional selectable models on the same provider. The default above is
+	 * always included; ids here extend the menu the settings page offers.
+	 */
+	readonly extraModels?: readonly { id: string; label: string }[];
 	readonly apiKey: string;
 	readonly contextWindow?: number;
 	readonly maxTokens?: number;
@@ -20,11 +25,19 @@ export interface ModelGatewayConfig {
 	readonly cost?: { input: number; output: number; cacheRead: number; cacheWrite: number };
 }
 
+export interface GatewayModel {
+	readonly id: string;
+	readonly label: string;
+}
+
 export interface ModelGateway {
 	readonly authStorage: AuthStorage;
 	readonly modelRegistry: ModelRegistry;
 	readonly providerName: string;
+	/** The default model id. */
 	readonly modelId: string;
+	/** Every model a user may select, default first. */
+	readonly models: readonly GatewayModel[];
 }
 
 /**
@@ -41,6 +54,13 @@ export function createModelGateway(config: ModelGatewayConfig): ModelGateway {
 		throw new Error("Model Gateway requires an API key; the platform refuses to start a worker without one");
 	}
 
+	// Default first; extras deduplicated against it so a repeated id in the
+	// environment cannot register the same model twice.
+	const selectable: GatewayModel[] = [
+		{ id: config.modelId, label: config.modelLabel },
+		...(config.extraModels ?? []).filter((model) => model.id !== config.modelId),
+	];
+
 	const authStorage = AuthStorage.inMemory();
 	authStorage.setRuntimeApiKey(config.providerName, config.apiKey);
 
@@ -55,24 +75,28 @@ export function createModelGateway(config: ModelGatewayConfig): ModelGateway {
 		// that keeps validation happy without putting the key in a config object.
 		apiKey: API_KEY_ENV_VAR,
 		api: config.api as never,
-		models: [
-			{
-				id: config.modelId,
-				name: config.modelLabel,
-				reasoning: false,
-				// `input` and `cost` are not optional in practice: the provider streamer
-				// reads `model.input` before it sends anything, and usage accounting
-				// reads `model.cost`. Omitting them fails at request time with a
-				// TypeError rather than at configuration time, so they are always set.
-				input: ["text"],
-				cost: config.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-				contextWindow: config.contextWindow ?? 200_000,
-				maxTokens: config.maxTokens ?? 8_192,
-			},
-		],
+		// `input` and `cost` are not optional in practice: the provider streamer
+		// reads `model.input` before it sends anything, and usage accounting
+		// reads `model.cost`. Omitting them fails at request time with a
+		// TypeError rather than at configuration time, so they are always set.
+		models: selectable.map((model) => ({
+			id: model.id,
+			name: model.label,
+			reasoning: false,
+			input: ["text"],
+			cost: config.cost ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+			contextWindow: config.contextWindow ?? 200_000,
+			maxTokens: config.maxTokens ?? 8_192,
+		})),
 	});
 
-	return { authStorage, modelRegistry, providerName: config.providerName, modelId: config.modelId };
+	return {
+		authStorage,
+		modelRegistry,
+		providerName: config.providerName,
+		modelId: config.modelId,
+		models: selectable,
+	};
 }
 
 /** Reads gateway configuration from the environment, failing loudly if incomplete. */
@@ -87,8 +111,29 @@ export function modelGatewayFromEnv(env: NodeJS.ProcessEnv = process.env): Model
 		api: env.WIKI_MODEL_API ?? "anthropic-messages",
 		modelId: env.WIKI_MODEL_ID ?? "claude-sonnet-5",
 		modelLabel: env.WIKI_MODEL_LABEL ?? "Platform model",
+		extraModels: parseExtraModels(env.WIKI_MODEL_IDS, env.WIKI_MODEL_LABELS),
 		contextWindow: env.WIKI_MODEL_CONTEXT_WINDOW ? Number.parseInt(env.WIKI_MODEL_CONTEXT_WINDOW, 10) : undefined,
 		maxTokens: env.WIKI_MODEL_MAX_TOKENS ? Number.parseInt(env.WIKI_MODEL_MAX_TOKENS, 10) : undefined,
 		apiKey,
 	};
+}
+
+/**
+ * Parses `WIKI_MODEL_IDS` (comma-separated ids) and the optional, position-
+ * aligned `WIKI_MODEL_LABELS` into selectable models. An id without a label
+ * is shown by its id.
+ */
+export function parseExtraModels(
+	idsValue: string | undefined,
+	labelsValue: string | undefined,
+): { id: string; label: string }[] {
+	if (!idsValue) {
+		return [];
+	}
+	const labels = (labelsValue ?? "").split(",").map((label) => label.trim());
+	return idsValue
+		.split(",")
+		.map((id) => id.trim())
+		.filter(Boolean)
+		.map((id, index) => ({ id, label: labels[index] || id }));
 }

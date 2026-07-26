@@ -22,6 +22,8 @@ export interface KnowledgeSessionOptions {
 	readonly wikiStore: GitWikiStore;
 	readonly wikiIndex: WikiIndex;
 	readonly gateway: ModelGateway;
+	/** Selected model for this turn; the gateway's default when absent. */
+	readonly modelId?: string;
 	readonly budget?: TurnBudgetOptions;
 	readonly agentDir?: string;
 	readonly onEvent: (event: WikiRunEvent) => void;
@@ -84,7 +86,7 @@ export class KnowledgeSessionRuntime {
 
 		const model = this.options.gateway.modelRegistry.find(
 			this.options.gateway.providerName,
-			this.options.gateway.modelId,
+			this.options.modelId ?? this.options.gateway.modelId,
 		);
 		const created = await createAgentSession({
 			cwd: process.cwd(),

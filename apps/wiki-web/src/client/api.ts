@@ -32,6 +32,17 @@ export interface WikiPageView {
 	readonly body: string;
 }
 
+export interface SettingsView {
+	readonly account: { userId: string; authMode: "anonymous" | "barbot" };
+	readonly models: {
+		readonly available: readonly { id: string; label: string }[];
+		readonly selected: string;
+		readonly defaultId: string;
+	};
+	readonly quota: { dailyTokenLimit: number; dailyCostLimitUsd: number; concurrentTurnLimit: number };
+	readonly usageToday: { tokens: number; costUsd: number };
+}
+
 export interface HealthView {
 	readonly corpusRevision: string;
 	readonly domainPack: { id: string; version: string };
@@ -106,6 +117,14 @@ export class PlatformApi {
 			`/api/runs/${runId}/feedback`,
 			comment.trim().length > 0 ? { rating, comment } : { rating },
 		);
+	}
+
+	getSettings(): Promise<SettingsView> {
+		return this.request<SettingsView>("GET", "/api/settings");
+	}
+
+	saveSettings(modelId: string): Promise<SettingsView> {
+		return this.request<SettingsView>("PUT", "/api/settings", { modelId });
 	}
 
 	wikiIndex(): Promise<{ revision: { commit: string }; pageIds: string[] }> {
